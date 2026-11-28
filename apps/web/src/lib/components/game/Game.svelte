@@ -155,11 +155,13 @@
     }
     // Over the far column it stops above the dock, so End turn and the placement stay in reach.
     const col = on === near ? L.far.col : L.near.col;
-    const h = on === near ? L.dock.y - col.y - 4 : col.h;
+    // With one mat on the stage it keeps to the stage: the score lines, the view switch and the hand stay in sight.
+    const top = alone ? L.stage.y : col.y;
+    const h = alone ? L.stage.h : on === near ? L.dock.y - col.y - 4 : col.h;
     // As large as the height allows, but never so wide that the text beside it has under 260px.
     const card = Math.min(L.W * 0.3, (h - 24) / ratio, col.w - 302);
     const w = Math.min(col.w, card + 330);
-    return { x: on === near ? col.x + col.w - w : col.x, y: col.y, w, h, card, row: true };
+    return { x: on === near ? col.x + col.w - w : col.x, y: top, w, h, card, row: true };
   });
   /**
    * The width a card is drawn at on screen decides how much it shows: the medium face (name and
@@ -177,10 +179,14 @@
   let previewBox = $derived.by(() => {
     const m = table.mode;
     if (!alone || !view || m.t !== "invoke") return { x: L.far.cloth.x, w: L.far.cloth.w, bottom: L.H - L.far.cloth.y - L.far.cloth.h, max: L.far.cloth.h };
-    const at = view.mats[near].findIndex((s) => s?.id === m.path[0]);
-    const left = at % view.config.cols >= view.config.cols / 2;
+    // On the side the constellation is not on. On the right it stands on the foot of the window, over the hand, which a trace does not need.
+    const cards = new Set(table.invokeGroup?.cards ?? m.path);
+    const xs = view.mats[near].flatMap((s, i) => (s && cards.has(s.id) ? [i % view.config.cols] : []));
+    const left = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length) >= (view.config.cols - 1) / 2;
     const w = Math.min(430, L.stage.w / 3);
-    return { x: left ? L.stage.x : L.stage.x + L.stage.w - w, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h };
+    return left
+      ? { x: L.stage.x, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h }
+      : { x: L.stage.x + L.stage.w - w, w, bottom: 4, max: L.H - L.stage.y - 8 };
   });
 
   // Nothing left to play, flip or invoke: the turn ends itself, a beat after the last move lands.
@@ -234,6 +240,11 @@
 
   const typing = (e: KeyboardEvent) =>
     e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable]");
+
+  let turnBegan = 0;
+  $effect(() => {
+    if (table.myTurn) turnBegan = performance.now();
+  });
 
   /** Take the next (or last) playable card in hand, for the mouse to place. */
   const pickHand = (step: 1 | -1) => {
@@ -291,7 +302,7 @@
         break;
       case "s":
       case "S":
-        if (table.prompt && table.prompt.type !== "chooseDeckCard") table.act({ type: "skip" });
+        if (table.prompt) table.act({ type: "skip" });
         break;
       case "z":
       case "Z":
@@ -299,7 +310,8 @@
         break;
       case "e":
       case "E":
-        table.endTurn();
+        // Not in the first moment of a turn: a press meant for the last turn must not end this one.
+        if (performance.now() - turnBegan > 700) table.endTurn();
         break;
       case "r":
       case "R":

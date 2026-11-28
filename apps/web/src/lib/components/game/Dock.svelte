@@ -89,7 +89,7 @@
       if (next.t === "extend")
         return {
           tone: "hint",
-          text: `Click: trace to here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, Tab for the next` : ""}`,
+          text: `Click: trace to here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, W for the next` : ""}`,
         };
       return { tone: "hint", text: "Click: start a new path here" };
     }
@@ -156,10 +156,10 @@
       {@const n = mode.path.length}
       <span class="what">
         <b>Invoke</b>
-        {#if g}<span class="from">power {g.power} · {n} of {g.reach}</span>{/if}
+        {#if g}<span class="from" title="Power {g.power}">{n} of {g.reach}</span>{/if}
       </span>
-      <button type="button" class="ui-btn push" title="Z" disabled={n < 2} onclick={() => table.undoStep()}>Undo</button>
-      <button type="button" class="ui-btn" title="Q" onclick={() => table.cancel()}>Cancel</button>
+      <button type="button" class="ui-btn push" disabled={n < 2} onclick={() => table.undoStep()}>Undo <kbd>Z</kbd></button>
+      <button type="button" class="ui-btn" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
       <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>R</kbd></button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
