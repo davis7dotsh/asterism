@@ -204,7 +204,7 @@ export type DeckList = typeof DeckList.Type;
 // ---------------------------------------------------------------------------
 
 export const RulesConfig = Schema.Struct({
-  /** Mat size per player. v0: 5×3. Presets in `MAT_PRESETS` (8×5 stands in for the casual canvas). */
+  /** Mat size per player. Standard: 8×4. Presets in `MAT_PRESETS` (8×5 stands in for the casual canvas). */
   cols: Schema.Int,
   rows: Schema.Int,
   openingHand: Schema.Int,

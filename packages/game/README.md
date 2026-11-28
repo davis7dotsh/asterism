@@ -38,7 +38,7 @@ if (Result.isSuccess(r)) {
 
 ## Rules options
 
-`RulesConfig` (see `schema.ts` for docs on each field). `DEFAULT_RULES` is v0 from `docs/DESIGN.md`; `makeRules({ ... })` overrides; `MAT_PRESETS` has 5×3, 4×4, 6×4 and 8×5 (casual, the bounded stand-in for the unbounded canvas). `sigilCap` (default 3, 0 = none) caps sigils per card; it decodes with a default so older saved states still load.
+`RulesConfig` (see `schema.ts` for docs on each field). `DEFAULT_RULES` is v0 from `docs/DESIGN.md`; `makeRules({ ... })` overrides; `MAT_PRESETS` has 5×3, 4×4, 6×4, 8×4 (the default) and 8×5 (casual, the bounded stand-in for the unbounded canvas). `sigilCap` (default 3, 0 = none) caps sigils per card; it decodes with a default so older saved states still load.
 
 ## Cards
 

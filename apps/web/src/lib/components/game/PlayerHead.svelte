@@ -28,6 +28,8 @@
   let card = $derived({ def: gw.id, reversed: false, faceDown: false, over: seat });
 
   const ZONES = ["Hand", "Deck", "Void"] as const;
+  /** A short score line keeps its room for the name: the zone icons go without their words. */
+  let terse = $derived(compact || width < 540);
   let counts = $derived([p.handCount, p.deckCount, p.void.length]);
 </script>
 
@@ -46,8 +48,8 @@
           <li title={label === "Void" ? "The void: destroyed and discarded cards" : label}>
             <svg viewBox="0 0 22 22" aria-hidden="true"><path d={ICONS[label].d} /><path d={ICONS[label].again} class="again" /></svg>
             <b>{counts[i]}</b>
-            <span class={{ hide: compact }}>{label}</span>
-            {#if compact}<span class="sr">{label}</span>{/if}
+            <span class={{ hide: terse }}>{label}</span>
+            {#if terse}<span class="sr">{label}</span>{/if}
           </li>
         {/each}
       </ul>

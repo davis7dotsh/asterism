@@ -1,9 +1,9 @@
 import type { RulesConfig } from "./schema.ts";
 
-/** v0 rules from DESIGN.md. */
+/** v0 rules from DESIGN.md, on the larger 8×4 mat. */
 export const DEFAULT_RULES: RulesConfig = {
-  cols: 5,
-  rows: 3,
+  cols: 8,
+  rows: 4,
   openingHand: 4,
   firstPlayerDraws: false,
   flipCost: "play",
@@ -17,13 +17,14 @@ export const DEFAULT_RULES: RulesConfig = {
 };
 
 /**
- * Mat sizes offered in the Design Lab. 5×3 is v0 (competitive); 8×5 is the casual
+ * Mat sizes offered in the Design Lab. 8×4 is the standard mat, 5×3 the first one; 8×5 is the casual
  * table, the bounded stand-in for the unbounded casual canvas from the conversation.
  */
 export const MAT_PRESETS = {
   "5x3": { cols: 5, rows: 3 },
   "4x4": { cols: 4, rows: 4 },
   "6x4": { cols: 6, rows: 4 },
+  "8x4": { cols: 8, rows: 4 },
   "8x5": { cols: 8, rows: 5 },
 } as const;
 
