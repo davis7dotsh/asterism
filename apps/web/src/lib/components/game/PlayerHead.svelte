@@ -27,6 +27,11 @@
   let name = $derived(table.seatName(seat));
   let card = $derived({ def: gw.id, reversed: false, faceDown: false, over: seat });
 
+  /** A long goal is set a little smaller so it is never cut off (wide table only; the box is fixed). */
+  let goalSize = $derived(
+    compact ? null : Math.max(11.5, Math.min(15, (width - 140) / (gw.text.length * 0.47))),
+  );
+
   const ZONES = ["Hand", "Deck", "Void"] as const;
   /** A short score line keeps its room for the name: the zone icons go without their words. */
   let terse = $derived(compact || width < 540);
@@ -65,6 +70,7 @@
     <button
       type="button"
       class="goal"
+      style:font-size={goalSize ? `${goalSize}px` : null}
       aria-label="{terms.greatWork}: {gw.name}. {gw.text}"
       onclick={() => table.pin(card)}
       onpointerenter={() => table.peek(card)}
