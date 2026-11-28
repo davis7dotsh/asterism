@@ -462,7 +462,7 @@
                 </button>
               {/each}
             </div>
-            <button type="button" class="ui-btn" onclick={() => table.act({ type: "skip" })}>Skip</button>
+            <button type="button" class="ui-btn" onclick={() => table.act({ type: "skip" })}>Skip <kbd>S</kbd></button>
           </div>
         </div>
       {/if}
@@ -672,7 +672,15 @@
     border-image: var(--tx-edge-salmon);
     border-radius: var(--radius);
     pointer-events: none;
-    animation: recap 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* It covers the foot of a mat, so it does not stay: read, then gone (the log keeps it). */
+    animation:
+      recap 300ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      recap-out 600ms ease-in 7s forwards;
+  }
+  @keyframes recap-out {
+    to {
+      opacity: 0;
+    }
   }
   .recap li {
     padding-left: 16px;

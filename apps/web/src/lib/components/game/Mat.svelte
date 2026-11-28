@@ -365,7 +365,8 @@
     return {
       spent: showSpent && slot.spent,
       fresh: table.fresh.has(id),
-      onpath: m.t === "invoke" && table.shownPath.includes(id),
+      // The card a flip is being set up for is marked like a card on a path.
+      onpath: (m.t === "invoke" && table.shownPath.includes(id)) || (m.t === "flip" && m.card === id),
       trying: m.t === "invoke" && table.hoverCard === id && !m.path.includes(id),
       next: m.t === "invoke" && table.nextSteps.has(id) && !table.shownPath.includes(id),
       end: m.t === "invoke" && table.pathEnds.has(id) && !table.nextSteps.has(id) && !table.shownPath.includes(id),

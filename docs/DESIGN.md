@@ -77,7 +77,7 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 
 The mat grew from 5×3 to 8×4 and was unused: 8 of 32 cells filled, links between touching cards, wins from turn 4. This pass made position matter.
 
-- Targets: Grand Orrery 10 cards, Choir of Lamps 6 constellations of 2+, Moonwell 9 Moon cards, Unmaking 13 in the opposing void, Pilgrim's Road a path of 8, Sealed Vault 15 sigils, Unbroken Horizon 7 columns, Four Winds all 4 corners in one constellation of 9+.
+- Targets: Grand Orrery 10 cards, Choir of Lamps 6 constellations of 2+, Moonwell 9 Moon cards, Unmaking 13 in the opposing void, Pilgrim's Road a path of 9, Sealed Vault 15 sigils, Unbroken Horizon 7 columns, Four Winds all 4 corners in one constellation of 9+.
 - New primitives, each a small piece of the DSL:
   - Row and column scope: "each … in this row / column", the line through the card; on the enemy mat the same row or column.
   - Leap N+: the step of the path onto this card crossed N+ empty cells.

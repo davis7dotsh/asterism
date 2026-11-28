@@ -621,7 +621,7 @@ describe("8×4 primitives", () => {
         { x: 1, y: 0, def: "wick.ember" },
       ],
     });
-    const s = run(state, 0, { type: "invoke", path: [ids[0]!, ids[1]!] }).state;
+    const s = run(state, 0, { type: "invoke", path: [ids[1]!, ids[0]!] }).state;
     expect([0, 1, 2].map((i) => slotOf(s, 0, ids[i]!)?.ward)).toEqual([true, true, false]);
     // The Long Watch at column 0 destroys face-down enemy cards in column 0 only.
     const watch = setup({

@@ -55,7 +55,7 @@ One preset per Great Work (`PRESET_DECKS`), tuned on 8×4 with `vp run sim -- --
 | `moonwell` Drowned Moon    | The Moonwell         | 9+ Moon cards in one constellation          |
 | `unmaking` Ash and Salt    | The Unmaking         | 13+ cards in the opposing void              |
 | `vault` Wax and Seal       | The Sealed Vault     | 15+ sigils on face-up cards                 |
-| `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 8+                         |
+| `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 9+                         |
 | `horizon` Edge to Edge     | The Unbroken Horizon | one constellation spans 7+ columns          |
 | `winds` Four Quarters      | The Four Winds       | one constellation of 9+ holds all 4 corners |
 

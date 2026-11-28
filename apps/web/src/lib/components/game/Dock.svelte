@@ -179,7 +179,7 @@
         <button type="button" role="radio" aria-checked={!mode.reversed} class={{ on: !mode.reversed }} onclick={() => table.setPlacement("upright")}>Upright</button>
         <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if !compact}<kbd>R</kbd>{/if}</button>
       </div>
-      <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel</button>
+      <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
       <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>F</kbd></button>
     {:else if me && table.myTurn}
       <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")} left</span>
