@@ -147,7 +147,7 @@
         <span class="from">{cardName(prompt.source)}</span>
       </span>
       {#if prompt.type !== "chooseDeckCard"}
-        <button type="button" class="ui-btn push" onclick={() => table.act({ type: "skip" })}>Skip</button>
+        <button type="button" class="ui-btn push" onclick={() => table.act({ type: "skip" })}>Skip <kbd>S</kbd></button>
       {/if}
     {:else if waiting !== null}
       <!-- Their choice: nothing of yours to show. -->
@@ -158,8 +158,8 @@
         <b>Invoke</b>
         {#if g}<span class="from">power {g.power} · {n} of {g.reach}</span>{/if}
       </span>
-      <button type="button" class="ui-btn push" title="Backspace" disabled={n < 2} onclick={() => table.undoStep()}>Undo</button>
-      <button type="button" class="ui-btn" title="Esc" onclick={() => table.cancel()}>Cancel</button>
+      <button type="button" class="ui-btn push" title="Z" disabled={n < 2} onclick={() => table.undoStep()}>Undo</button>
+      <button type="button" class="ui-btn" title="Q" onclick={() => table.cancel()}>Cancel</button>
       <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>R</kbd></button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
@@ -180,7 +180,7 @@
         <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if !compact}<kbd>R</kbd>{/if}</button>
       </div>
       <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel</button>
-      <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>Enter</kbd></button>
+      <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>F</kbd></button>
     {:else if me && table.myTurn}
       <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")} left</span>
       <span class={["count", { zero: tally.ready === 0 }]}>

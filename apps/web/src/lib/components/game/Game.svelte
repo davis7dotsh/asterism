@@ -235,6 +235,16 @@
   const typing = (e: KeyboardEvent) =>
     e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable]");
 
+  /** Take the next (or last) playable card in hand, for the mouse to place. */
+  const pickHand = (step: 1 | -1) => {
+    if (!view || table.prompt || table.animating) return;
+    const hand = view.hand.filter((h) => table.playable.has(h.id));
+    const m = table.mode;
+    const at = m.t === "play" ? hand.findIndex((h) => h.id === m.card) : step > 0 ? -1 : 0;
+    const next = hand[(at + step + hand.length) % hand.length];
+    if (next && !(m.t === "play" && m.card === next.id)) table.selectHand(next.id);
+  };
+
   const onkey = (e: KeyboardEvent) => {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     // A dialog is open: only its own keys work, never a game action behind it.
@@ -258,13 +268,34 @@
         choose(VIEWS[Number(e.key) - 1]!.id);
         break;
       case "Escape":
+      case "q":
+      case "Q":
         table.cancel();
         break;
       case "Tab":
-        if (!table.cycleRoute()) return;
+      case "w":
+      case "W":
+        if (!table.cycleRoute() && e.key === "Tab") return;
         break;
       case "Enter":
+      case " ":
         table.confirm();
+        break;
+      case "a":
+      case "A":
+        pickHand(-1);
+        break;
+      case "d":
+      case "D":
+        pickHand(1);
+        break;
+      case "s":
+      case "S":
+        if (table.prompt && table.prompt.type !== "chooseDeckCard") table.act({ type: "skip" });
+        break;
+      case "z":
+      case "Z":
+        table.undoStep();
         break;
       case "e":
       case "E":
@@ -278,7 +309,9 @@
         break;
       case "f":
       case "F":
-        table.togglePlacement("down");
+        // F flips: it confirms a flip being set up, and sets a card being placed face down.
+        if (table.mode.t === "flip") table.confirm();
+        else table.togglePlacement("down");
         break;
       case "Backspace":
         table.undoStep();
@@ -571,11 +604,11 @@
     height: 3px;
     translate: -50% 0;
     border-radius: 2px;
-    background: #7fc4ff;
-    box-shadow: 0 0 8px #7fc4ff;
+    background: #ffd66b;
+    box-shadow: 0 0 8px #ffb93b;
   }
   .views button.on.turn::after {
-    background: #12305a;
+    background: #4a2c06;
     box-shadow: none;
   }
   .menubtn {

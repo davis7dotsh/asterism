@@ -7,7 +7,7 @@
   import { getCard, type Seat } from "@asterism/game";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { terms } from "#lib/terms.svelte.ts";
-  import { ICONS } from "#lib/game/marks.ts";
+  import { FOCUS, ICONS } from "#lib/game/marks.ts";
 
   let {
     table,
@@ -41,6 +41,14 @@
 >
   <div class="main">
     <div class="who">
+      <!-- Whose turn it is: a lit star by the name of the player to move. Its place is kept on both sides. -->
+      <span class={["turn", { on: active }]} aria-hidden="true">
+        <svg viewBox="-24 -24 48 48">
+          <path d={FOCUS.rays} class="rays" />
+          <path d={FOCUS.ring} class="halo" />
+          <path d={FOCUS.star} class="star" />
+        </svg>
+      </span>
       <span class="name">{name}</span>
       {#if !info.present}<span class="away">Away</span>{/if}
       <ul class="zones">
@@ -111,6 +119,67 @@
     gap: 10px;
     height: 24px;
     white-space: nowrap;
+  }
+  .turn {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    margin: -2px -2px 0 -4px;
+    opacity: 0.16;
+    filter: grayscale(1);
+    transition:
+      opacity 400ms,
+      filter 400ms;
+  }
+  .turn svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .turn .rays {
+    fill: #ffe9a8;
+  }
+  .turn .halo {
+    stroke: #f3cf72;
+    stroke-width: 1.8;
+  }
+  .turn .star {
+    fill: #fff8e0;
+    stroke: #2a1a05;
+    stroke-width: 0.8;
+  }
+  .turn.on {
+    opacity: 1;
+    filter: drop-shadow(0 0 5px #ffd66b) drop-shadow(0 0 12px #ffb93bcc);
+    animation: lit 2.2s ease-in-out infinite;
+  }
+  .turn.on svg {
+    animation: wheel 9s linear infinite;
+  }
+  @keyframes lit {
+    50% {
+      scale: 1.22;
+      filter: drop-shadow(0 0 8px #ffe08a) drop-shadow(0 0 20px #ffb93b);
+    }
+  }
+  @keyframes wheel {
+    to {
+      rotate: 360deg;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .turn.on,
+    .turn.on svg {
+      animation: none;
+    }
+  }
+  .compact .turn {
+    width: 20px;
+    height: 20px;
   }
   .name {
     font-family: var(--font-serif);
