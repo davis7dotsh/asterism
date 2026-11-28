@@ -28,6 +28,19 @@ import { threshold } from "./threshold.ts";
 import { tidecall } from "./tidecall.ts";
 import { undertow } from "./undertow.ts";
 import { grandOrrery } from "./grand-orrery.ts";
+import { surveyChain } from "./survey-chain.ts";
+import { saltline } from "./saltline.ts";
+import { wildfire } from "./wildfire.ts";
+import { farLantern } from "./far-lantern.ts";
+import { cairn } from "./cairn.ts";
+import { plumbLine } from "./plumb-line.ts";
+import { cornerstone } from "./cornerstone.ts";
+import { cartographer } from "./cartographer.ts";
+import { longWatch } from "./long-watch.ts";
+import { buriedRoad } from "./buried-road.ts";
+import { cornerKeeper } from "./corner-keeper.ts";
+import { unbrokenHorizon } from "./unbroken-horizon.ts";
+import { fourWinds } from "./four-winds.ts";
 import type { ArtPiece } from "./types.ts";
 import { wick } from "./wick.ts";
 
@@ -66,6 +79,19 @@ export const ART: Readonly<Record<string, ArtPiece>> = {
   unmaking,
   "pilgrims-road": pilgrimsRoad,
   "sealed-vault": sealedVault,
+  "survey-chain": surveyChain,
+  saltline,
+  wildfire,
+  "far-lantern": farLantern,
+  cairn,
+  "plumb-line": plumbLine,
+  cornerstone,
+  cartographer,
+  "long-watch": longWatch,
+  "buried-road": buriedRoad,
+  "corner-keeper": cornerKeeper,
+  "unbroken-horizon": unbrokenHorizon,
+  "four-winds": fourWinds,
 };
 
 /** Every `artId` with art. */
