@@ -29,7 +29,7 @@
 
   /** A long goal is set a little smaller so it is never cut off (wide table only; the box is fixed). */
   let goalSize = $derived(
-    compact ? null : Math.max(11.5, Math.min(15, (width - 140) / (gw.text.length * 0.47))),
+    compact ? null : Math.max(11.5, Math.min(15, (width - 140) / (gw.text.length * 0.5))),
   );
 
   const ZONES = ["Hand", "Deck", "Void"] as const;

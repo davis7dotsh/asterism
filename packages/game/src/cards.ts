@@ -679,7 +679,7 @@ export const goalText = (goal: Goal) => {
     case "constellationColumns":
       return `Win if one of your constellations spans ${goal.n}+ columns.`;
     case "corners":
-      return `Win if one of your constellations of ${goal.size}+ cards holds all ${goal.n} corners of your mat.`;
+      return `Win if one constellation of ${goal.size}+ cards holds all ${goal.n} corners of your mat.`;
   }
 };
 
