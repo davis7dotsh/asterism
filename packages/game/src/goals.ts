@@ -6,6 +6,7 @@ import {
   longestPath,
   other,
   reachOf,
+  spanOf,
 } from "./geometry.ts";
 import type { Goal, Progress, Seat } from "./schema.ts";
 
@@ -67,6 +68,11 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       }
       case "sigils":
         return mat.reduce((n, s) => n + (s?.face === "up" ? s.sigils : 0), 0);
+      case "constellationColumns":
+        return Math.max(
+          0,
+          ...constellations(board, seat).map((c) => spanOf(board, seat, c.cards).columns),
+        );
     }
   })();
   return { current, target: goal.n };

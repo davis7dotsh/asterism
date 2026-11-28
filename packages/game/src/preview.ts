@@ -1,5 +1,5 @@
 import { getCard } from "./cards.ts";
-import { type Board, constellations, locate } from "./geometry.ts";
+import { type Board, constellations, locate, spanOf } from "./geometry.ts";
 import type { Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
 
 const WORDS = ["no", "one", "two", "three"];
@@ -40,7 +40,11 @@ const amountText = (a: Amount, resolved: number | null, word: string) =>
       ? plural(a, word)
       : a.per === "before"
         ? `a ${word} for each card before it on the path`
-        : `a ${word} per ${title(a.tag)} card in this constellation`;
+        : a.per === "columnsSpanned"
+          ? `a ${word} per column this constellation spans`
+          : a.per === "rowsSpanned"
+            ? `a ${word} per row this constellation spans`
+            : `a ${word} per ${title(a.tag)} card in this constellation`;
 
 const within = (t: Target) =>
   t.pick === "self" || t.side === "any"
@@ -146,7 +150,11 @@ export const previewInvoke = (
               ? amount + Math.floor(boost / 2)
               : amount.per === "before"
                 ? index
-                : tagCount(amount.tag);
+                : amount.per === "columnsSpanned"
+                  ? spanOf(board, seat, group?.cards ?? []).columns
+                  : amount.per === "rowsSpanned"
+                    ? spanOf(board, seat, group?.cards ?? []).rows
+                    : tagCount(amount.tag);
         return { op: e.op, kind: e.kind, text: describeEffect(e, resolved), active };
       }),
     };

@@ -3,6 +3,7 @@ import { applyAction, legalActions } from "./engine.ts";
 import {
   connections,
   constellations,
+  indexCell,
   longestPath,
   other,
   reachOf,
@@ -76,6 +77,15 @@ const shapedProgress = (state: GameState, seat: Seat) => {
       case "pathLength":
         // Cards in the biggest constellation beyond what its power reaches are a path in waiting.
         return 0.3 * Math.max(0, Math.min(sizes[0] ?? 0, target) - current);
+      case "constellationColumns": {
+        // Columns held outside the widest constellation are span in waiting.
+        const held = new Set(
+          state.mats[seat].flatMap((s, i) =>
+            s?.face === "up" ? [indexCell(state.config, i).x] : [],
+          ),
+        ).size;
+        return 0.45 * Math.max(0, held - current) + 0.15 * (sizes[1] ?? 0);
+      }
       case "sigils": {
         // Face-up sigil makers are sigils to come.
         const makers = state.mats[seat].filter(

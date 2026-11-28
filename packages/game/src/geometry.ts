@@ -164,6 +164,20 @@ export const constellations = (board: Board, mat: Seat): ReadonlyArray<Constella
   return out;
 };
 
+/** Distinct columns and rows the given cards occupy on `mat` (their span). */
+export const spanOf = (board: Board, mat: Seat, cards: ReadonlyArray<CardId>) => {
+  const wanted = new Set(cards);
+  const cols = new Set<number>();
+  const rows = new Set<number>();
+  board.mats[mat].forEach((slot, i) => {
+    if (!slot || !wanted.has(slot.id)) return;
+    const cell = indexCell(board.config, i);
+    cols.add(cell.x);
+    rows.add(cell.y);
+  });
+  return { columns: cols.size, rows: rows.size };
+};
+
 /** Maximum number of cards on a path through a constellation with this power. */
 export const reachOf = (config: RulesConfig, power: number, bonus = 0) =>
   Math.max(0, (config.pathLength === "jumps" ? power + 1 : power) + bonus);

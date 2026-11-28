@@ -13,6 +13,11 @@ const ENTRIES = [
     /constellation/i,
   ),
   entry(
+    "Span",
+    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 7 columns needs at least 7 cards spread across the mat.",
+    /span/i,
+  ),
+  entry(
     "Power",
     "A constellation's power is its cards' stars plus their sigils and any modifiers, never below 0, and a path through it may make that many jumps (power 2 reaches 3 cards).",
     /power/i,

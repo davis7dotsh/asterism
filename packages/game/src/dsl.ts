@@ -34,6 +34,8 @@ export const all = (
 
 export const before = { per: "before" } as const;
 export const tagCount = (tag: Tag) => ({ per: "tagInConstellation", tag }) as const;
+export const perColumn = { per: "columnsSpanned" } as const;
+export const perRow = { per: "rowsSpanned" } as const;
 export const pathPosition = (n: number): Condition => ({ if: "pathPosition", n });
 export const endsPath = (n: number): Condition => ({ if: "endsPath", n });
 

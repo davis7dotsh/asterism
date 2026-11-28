@@ -62,6 +62,10 @@ export const Amount = Schema.Union([
   Schema.Struct({ per: Schema.Literal("before") }),
   /** Number of face-up cards with `tag` in this card's constellation. */
   Schema.Struct({ per: Schema.Literal("tagInConstellation"), tag: Tag }),
+  /** Number of distinct columns this card's constellation has a face-up card in. */
+  Schema.Struct({ per: Schema.Literal("columnsSpanned") }),
+  /** Number of distinct rows this card's constellation has a face-up card in. */
+  Schema.Struct({ per: Schema.Literal("rowsSpanned") }),
 ]);
 export type Amount = typeof Amount.Type;
 
@@ -154,6 +158,8 @@ export const Goal = Schema.Union([
   Schema.Struct({ type: Schema.Literal("opponentVoid"), n: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("pathLength"), n: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("sigils"), n: Schema.Int }),
+  /** One constellation has face-up cards in `n` distinct columns. */
+  Schema.Struct({ type: Schema.Literal("constellationColumns"), n: Schema.Int }),
 ]);
 export type Goal = typeof Goal.Type;
 

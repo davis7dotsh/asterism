@@ -1,4 +1,16 @@
-import { all, before, endsPath, fx, one, pathPosition, ports, self, tagCount } from "./dsl.ts";
+import {
+  all,
+  before,
+  endsPath,
+  fx,
+  one,
+  pathPosition,
+  perColumn,
+  perRow,
+  ports,
+  self,
+  tagCount,
+} from "./dsl.ts";
 import type { CardDef, CardEffect, Goal, Static, Suit, Tag } from "./schema.ts";
 
 type Spec = {
@@ -388,6 +400,131 @@ const LESSER: ReadonlyArray<CardDef> = [
       effects: [fx.extendPath(2)],
     },
   }),
+  ...lesser("Survey Chain", {
+    tide: {
+      tags: ["key", "water"],
+      ports: "EW",
+      power: 0,
+      text: "Put a sigil on this per column this constellation spans.",
+      effects: [fx.mark(self, perColumn)],
+    },
+    root: {
+      tags: ["key", "thorn"],
+      ports: "NS",
+      power: 0,
+      text: "Put a sigil on this per row this constellation spans.",
+      effects: [fx.mark(self, perRow)],
+    },
+    veil: {
+      tags: ["eye", "dream"],
+      ports: "NE",
+      power: 1,
+      text: "Draw a card per row this constellation spans.",
+      effects: [fx.draw(perRow)],
+    },
+  }),
+  // STUBS below (Saltline to Cornerstone): names, suits, tags, ports and text are final enough to
+  // paint from; effects are placeholders until their primitives land. See the tuning spec.
+  ...lesser("Saltline", {
+    root: {
+      tags: ["salt", "thorn"],
+      ports: "EW",
+      power: 1,
+      text: "Ward each of your cards in this row.",
+      effects: [fx.ward(one("own"))],
+    },
+    tide: {
+      tags: ["salt", "water"],
+      ports: "NS",
+      power: 0,
+      text: "Ward each of your cards in this column.",
+      effects: [fx.ward(one("own"))],
+    },
+  }),
+  ...lesser("Wildfire", {
+    ember: {
+      tags: ["flame", "ash"],
+      ports: "NS",
+      power: 1,
+      text: "Ends a path of 4+: flip down each enemy card in this column.",
+      effects: [fx.flip("down", one("enemy", { face: "up" }), { when: endsPath(4) })],
+    },
+    veil: {
+      tags: ["flame", "dream"],
+      ports: "EW",
+      power: 0,
+      text: "Ends a path of 4+: flip down each enemy card in this row.",
+      effects: [fx.flip("down", one("enemy", { face: "up" }), { when: endsPath(4) })],
+    },
+  }),
+  ...lesser("Far Lantern", {
+    veil: {
+      tags: ["eye", "flame"],
+      ports: "EW",
+      power: 0,
+      text: "Leap 2+: play one more card.",
+      effects: [fx.extraPlay(1, { when: pathPosition(2) })],
+    },
+    root: {
+      tags: ["salt", "bone"],
+      ports: "NS",
+      power: 1,
+      text: "Leap 2+: put 2 sigils on this.",
+      effects: [fx.mark(self, 2, { when: pathPosition(2) })],
+    },
+  }),
+  ...lesser("Cairn", {
+    root: {
+      tags: ["bone", "salt"],
+      ports: "S",
+      power: 1,
+      text: "2nd+ on the path: play a card face down on the enemy mat.",
+      effects: [fx.extraPlay(1, { when: pathPosition(2) })],
+    },
+    ember: {
+      tags: ["ash", "bone"],
+      ports: "E",
+      power: 0,
+      text: "Ends a path of 3+: play a card face down on the enemy mat.",
+      effects: [fx.extraPlay(1, { when: endsPath(3) })],
+    },
+  }),
+  ...lesser("Plumb Line", {
+    tide: {
+      tags: ["water", "key"],
+      ports: "NS",
+      power: 0,
+      text: "Slide one of your cards to the far end of its row or column.",
+      effects: [fx.move(one("own"))],
+    },
+    veil: {
+      tags: ["dream", "key"],
+      ports: "EW",
+      power: 0,
+      text: "Slide one of your cards to the far end of its row or column.",
+      effects: [fx.move(one("own"))],
+      reversedText: "Slide an enemy card to the far end of its row or column.",
+      reversed: [fx.move(one("enemy"))],
+    },
+  }),
+  ...lesser("Cornerstone", {
+    root: {
+      tags: ["salt", "bone"],
+      ports: "ES",
+      power: 1,
+      text: "Ward one of your edge cards. Draw a card.",
+      effects: [fx.ward(one("own")), fx.draw(1)],
+    },
+    ember: {
+      tags: ["salt", "flame"],
+      ports: "NW",
+      power: 0,
+      text: "Ward one of your edge cards.",
+      effects: [fx.ward(one("own"))],
+      reversedText: "Put a sigil on one of your corner cards.",
+      reversed: [fx.mark(one("own", { face: "up" }), 1)],
+    },
+  }),
 ];
 
 // ---------------------------------------------------------------------------
@@ -489,6 +626,35 @@ const MAJOR: ReadonlyArray<CardDef> = [
     text: "Flip all your face-down lesser cards face up, upright.",
     effects: [fx.flip("up", all("own", "mat", { face: "down", lesser: true }))],
   }),
+  major("The Cartographer", {
+    tags: ["eye", "key"],
+    ports: "EW",
+    power: 0,
+    text: "Draw a card per column this constellation spans, then flip this face down.",
+    effects: [fx.draw(perColumn), fx.flip("down", self)],
+  }),
+  // STUBS (effects are placeholders, see the tuning spec).
+  major("The Long Watch", {
+    tags: ["eye", "salt"],
+    ports: "NS",
+    power: 0,
+    text: "Ends a path of 3+: destroy each face-down enemy card in this column.",
+    effects: [fx.destroy(one("enemy", { face: "down" }), { when: endsPath(3) })],
+  }),
+  major("The Buried Road", {
+    tags: ["key", "bone"],
+    ports: "NESW",
+    power: 1,
+    text: "Your links pass through your face-down cards.",
+    effects: [],
+  }),
+  major("The Corner Keeper", {
+    tags: ["salt", "crown"],
+    ports: "NESW",
+    power: 1,
+    text: "Put a sigil on each of your corner cards, then ward this.",
+    effects: [fx.ward(self)],
+  }),
 ];
 
 // ---------------------------------------------------------------------------
@@ -512,6 +678,8 @@ export const goalText = (goal: Goal) => {
       return `Win if you invoke a path of ${goal.n}+ cards.`;
     case "sigils":
       return `Win if your face-up cards hold ${goal.n}+ sigils in total.`;
+    case "constellationColumns":
+      return `Win if one of your constellations spans ${goal.n}+ columns.`;
   }
 };
 
@@ -526,6 +694,9 @@ const GREAT_WORKS: ReadonlyArray<CardDef> = [
   greatWork("The Unmaking", ["ash", "bone"], { type: "opponentVoid", n: 8 }),
   greatWork("Pilgrim's Road", ["key", "salt"], { type: "pathLength", n: 7 }),
   greatWork("The Sealed Vault", ["salt", "eye"], { type: "sigils", n: 10 }),
+  // STUB goal: becomes "one constellation of 8+ cards holds all four corners".
+  greatWork("The Four Winds", ["bell", "crown"], { type: "constellationSize", n: 8 }),
+  greatWork("The Unbroken Horizon", ["eye", "bell"], { type: "constellationColumns", n: 6 }),
 ];
 
 /** Every card definition, keyed by id. */

@@ -11,6 +11,7 @@ import {
   other,
   pathsFrom,
   reachOf,
+  spanOf,
 } from "./geometry.ts";
 import { goalMet } from "./goals.ts";
 import { randomInt, seedFrom, shuffle } from "./rng.ts";
@@ -214,6 +215,8 @@ const amountOf = (d: Draft, frame: Frame, amount: Amount, mat: Seat) => {
   if (amount.per === "before") return Math.max(0, frame.index);
   const group = groupOf(d, mat, frame.source);
   if (!group) return 0;
+  if (amount.per === "columnsSpanned") return spanOf(d, mat, group.cards).columns;
+  if (amount.per === "rowsSpanned") return spanOf(d, mat, group.cards).rows;
   return group.cards.filter((id) =>
     getCard(findSlot(d, id)?.slot.def ?? null).tags.includes(amount.tag),
   ).length;

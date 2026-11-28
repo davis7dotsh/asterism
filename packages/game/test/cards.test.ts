@@ -100,7 +100,7 @@ describe("card pool", () => {
     const majors = CARD_LIST.filter((c) => c.type === "major");
     expect(lesser.length).toBeGreaterThanOrEqual(34);
     expect(majors.length).toBeGreaterThanOrEqual(9);
-    expect(CARD_LIST.filter((c) => c.type === "greatWork")).toHaveLength(6);
+    expect(CARD_LIST.filter((c) => c.type === "greatWork")).toHaveLength(7);
     // Same-name lesser cards share art; majors and Great Works each have their own.
     const byName = new Map<string, Set<string>>();
     for (const c of lesser) byName.set(c.name, (byName.get(c.name) ?? new Set()).add(c.artId));

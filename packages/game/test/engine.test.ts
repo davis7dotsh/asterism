@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import { type GameState, constellations, goalOf, legalActions } from "../src/index.ts";
+import {
+  type GameState,
+  constellations,
+  goalOf,
+  goalProgress,
+  legalActions,
+} from "../src/index.ts";
 import { errorOf, run, setup } from "./helpers.ts";
 
 const invokes = (s: GameState) => legalActions(s, 0).filter((a) => a.type === "invoke");
@@ -564,5 +570,36 @@ describe("rules options", () => {
     expect(
       errorOf(state, 0, { type: "play", card: ids[0]!, cell: { x: 9, y: 9 }, placement: "down" }),
     ).toBe("NotInHand");
+  });
+});
+
+describe("span", () => {
+  test("survey chain sigils itself per distinct column, not per cell of distance", () => {
+    // wick.ember (EW, 1) at both ends, survey-chain.tide (EW, 0) between: 3 columns held.
+    const { state, ids } = setup({
+      0: [
+        { x: 0, y: 0, def: "wick.ember" },
+        { x: 2, y: 0, def: "survey-chain.tide" },
+        { x: 4, y: 0, def: "wick.ember" },
+      ],
+    });
+    const s = run(state, 0, { type: "invoke", path: [ids[0]!, ids[1]!, ids[2]!] }).state;
+    expect(slotOf(s, 0, ids[1]!)?.sigils).toBe(3);
+  });
+
+  test("the horizon counts columns one constellation holds cards in", () => {
+    const { state } = setup({
+      0: [
+        { x: 0, y: 0, def: "wick.ember" },
+        { x: 4, y: 0, def: "wick.ember" },
+        { x: 4, y: 2, def: "wick.ember" },
+      ],
+    });
+    const horizon: GameState = {
+      ...state,
+      players: [{ ...state.players[0], greatWork: "unbroken-horizon" }, state.players[1]],
+    };
+    // Two far-apart cards in one row span 2 columns, however wide the gap between them.
+    expect(goalProgress(horizon, 0)).toEqual({ current: 2, target: 6 });
   });
 });
