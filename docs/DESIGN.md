@@ -77,7 +77,7 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 
 The mat grew from 5×3 to 8×4 and was unused: 8 of 32 cells filled, links between touching cards, wins from turn 4. This pass made position matter.
 
-- Targets: Grand Orrery 10 cards, Choir of Lamps 6 constellations of 2+, Moonwell 9 Moon cards, Unmaking 14 in the opposing void, Pilgrim's Road a path of 8, Sealed Vault 13 sigils, Unbroken Horizon 6 columns, Four Winds all 4 corners in one constellation of 8+.
+- Targets: Grand Orrery 10 cards, Choir of Lamps 6 constellations of 2+, Moonwell 9 Moon cards, Unmaking 13 in the opposing void, Pilgrim's Road a path of 8, Sealed Vault 15 sigils, Unbroken Horizon 7 columns, Four Winds all 4 corners in one constellation of 9+.
 - New primitives, each a small piece of the DSL:
   - Row and column scope: "each … in this row / column", the line through the card; on the enemy mat the same row or column.
   - Leap N+: the step of the path onto this card crossed N+ empty cells.
@@ -85,7 +85,7 @@ The mat grew from 5×3 to 8×4 and was unused: 8 of 32 cells filled, links betwe
   - Slide: a move to the far end of the card's row or column (the last empty cell in each direction).
   - Edge and corner: a target filter on the mat's border cells and its four corners.
   - Links through: The Buried Road's static, your sight lines skip your own face-down cards.
-  - Corner goal (The Four Winds): progress is the most corners one constellation holds, shown full only when that constellation is big enough.
-- Card changes: Shroud (root) 3rd+; The Salt Saint wards one card; Threshold (veil) power 1; Undertow (tide) NS with a draw; Wick (tide) shorter text; The Ninefold Gate gated on 2nd+; The Thousand Eyes 3rd+; Tidecall (veil) reversed returns an enemy card (2nd+); Dowsing Rod (tide) ES; Lodestone +3.
+  - Corner goal (The Four Winds): progress counts corners held plus cards in the constellation holding them (up to the size asked for), so 4 corners and 9 cards read 13/13.
+- Card changes: Shroud (root) and Shroud (tide) flip on 3rd+; The Salt Saint wards one card, on 2nd+; Threshold (veil) power 1; Undertow (tide) NS, draws, and moves on 2nd+; Wick (tide) shorter text; The Ninefold Gate gated on 2nd+ with ports N S; The Thousand Eyes 3rd+; Tidecall (veil) reversed returns an enemy card, then flips itself face down (a bounce every turn locked the opponent out); a card planted face down on your mat is an enemy card to your effects; Dowsing Rod (tide) ES; Lodestone +3.
 - The heuristic bot breaks ties with its seed (it used to open at a1 every game), values row, column, zone and leap effects by where the card sits, and holds an unused enemy-mat play as worth more while the opponent has a link to cut.
 

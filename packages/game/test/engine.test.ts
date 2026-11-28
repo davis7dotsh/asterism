@@ -179,7 +179,7 @@ describe("effects", () => {
 
   test("ward stops the next enemy effect and is used up", () => {
     const { state, ids } = setup({
-      0: [{ x: 0, y: 0, def: "undertow.tide" }],
+      0: [{ x: 0, y: 0, def: "undertow.veil" }],
       1: [{ x: 2, y: 1, def: "wick.ember", ward: true }],
     });
     const { state: s, events } = run(
@@ -601,7 +601,7 @@ describe("span", () => {
       players: [{ ...state.players[0], greatWork: "unbroken-horizon" }, state.players[1]],
     };
     // Two far-apart cards in one row span 2 columns, however wide the gap between them.
-    expect(goalProgress(horizon, 0)).toEqual({ current: 2, target: 6 });
+    expect(goalProgress(horizon, 0)).toEqual({ current: 2, target: 7 });
   });
 });
 
@@ -788,10 +788,11 @@ describe("8×4 primitives", () => {
         players: [{ ...state.players[0], greatWork: "four-winds" }, state.players[1]],
       } as GameState;
     };
-    expect(goalProgress(winds(ring), 0)).toEqual({ current: 3, target: 4 });
+    // Three corners and eight cards of the nine: 11 of 13.
+    expect(goalProgress(winds(ring), 0)).toEqual({ current: 11, target: 13 });
     expect(goalProgress(winds([...ring, { x: 4, y: 2, def: "hedge-charm.root" }]), 0)).toEqual({
-      current: 4,
-      target: 4,
+      current: 13,
+      target: 13,
     });
   });
 });

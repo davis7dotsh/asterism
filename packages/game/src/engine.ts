@@ -282,7 +282,9 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
   const out: CardId[] = [];
   const src = findSlot(d, frame.source);
   const at = src ? indexCell(d.config, src.index) : null;
-  for (const mat of matsFor(seat, target.side)) {
+  // "Your cards" are yours on your own mat. "Enemy cards" are theirs wherever they lie: on
+  // their mat, or planted face down on yours.
+  for (const mat of matsFor(seat, target.side === "own" ? "own" : "any")) {
     const scope =
       target.pick === "all" && target.scope === "constellation"
         ? new Set(mat === seat ? (groupOf(d, mat, frame.source)?.cards ?? []) : [])
@@ -290,8 +292,11 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
     const line = target.pick === "all" && (target.scope === "row" || target.scope === "column");
     for (const [i, slot] of d.mats[mat].entries()) {
       if (!slot) continue;
-      // Cards you planted on the enemy mat stay yours: never "enemy cards" to you.
-      if (mat !== seat && slot.owner === seat) continue;
+      const theirs = slot.owner !== seat;
+      if (
+        target.side === "own" ? theirs : target.side === "enemy" ? !theirs : mat !== seat && !theirs
+      )
+        continue;
       if (scope && !scope.has(slot.id)) continue;
       const cell = indexCell(d.config, i);
       if (line && (!at || (target.scope === "row" ? cell.y !== at.y : cell.x !== at.x))) continue;

@@ -53,11 +53,11 @@ One preset per Great Work (`PRESET_DECKS`), tuned on 8×4 with `vp run sim -- --
 | `orrery` Clockwork Heavens | The Grand Orrery     | a constellation of 10+                      |
 | `choir` Lamplighters       | The Choir of Lamps   | 6+ constellations of 2+                     |
 | `moonwell` Drowned Moon    | The Moonwell         | 9+ Moon cards in one constellation          |
-| `unmaking` Ash and Salt    | The Unmaking         | 14+ cards in the opposing void              |
-| `vault` Wax and Seal       | The Sealed Vault     | 13+ sigils on face-up cards                 |
+| `unmaking` Ash and Salt    | The Unmaking         | 13+ cards in the opposing void              |
+| `vault` Wax and Seal       | The Sealed Vault     | 15+ sigils on face-up cards                 |
 | `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 8+                         |
-| `horizon` Edge to Edge     | The Unbroken Horizon | one constellation spans 6+ columns          |
-| `winds` Four Quarters      | The Four Winds       | one constellation of 8+ holds all 4 corners |
+| `horizon` Edge to Edge     | The Unbroken Horizon | one constellation spans 7+ columns          |
+| `winds` Four Quarters      | The Four Winds       | one constellation of 9+ holds all 4 corners |
 
 Spatial DSL pieces (see `schema.ts`): `all(side, "row" | "column")` (the line through the card, same index on the enemy mat), `zone: "edge" | "corner"` on targets, the `leap(n)` condition (empty cells crossed by the step onto the card, recorded as `Frame.gap`), `fx.move(target, { slide: true })`, `fx.hexPlay(n)` (face-down plays onto the enemy mat, counted in `PlayerState.hexPlays`; the planted card stays its owner's), the `linkThrough` static, and the `corners` goal.
 

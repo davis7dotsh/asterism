@@ -177,8 +177,8 @@ const LESSER: ReadonlyArray<CardDef> = [
       power: 0,
       text: "Move one of your cards within your mat.",
       effects: [fx.move(one("own"))],
-      reversedText: "2nd+ on the path: return an enemy card to their hand.",
-      reversed: [fx.bounce(one("enemy"), { when: pathPosition(2) })],
+      reversedText: "Return an enemy card to their hand. Flip this face down.",
+      reversed: [fx.bounce(one("enemy")), fx.flip("down", self)],
     },
   }),
   ...lesser("Undertow", {
@@ -186,8 +186,8 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["water", "serpent"],
       ports: "NS",
       power: 0,
-      text: "Move an enemy card within their mat. Draw a card.",
-      effects: [fx.move(one("enemy")), fx.draw(1)],
+      text: "Draw a card. 2nd+ on the path: move an enemy card.",
+      effects: [fx.draw(1), fx.move(one("enemy"), { when: pathPosition(2) })],
     },
     ember: {
       tags: ["serpent", "flame"],
@@ -220,10 +220,10 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["water", "eye"],
       ports: "NS",
       power: 0,
-      text: "Draw a card. 2nd+ on the path: flip an enemy card face down.",
+      text: "Draw a card. 3rd+ on the path: flip an enemy card face down.",
       effects: [
         fx.draw(1),
-        fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(2) }),
+        fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(3) }),
       ],
     },
     root: {
@@ -560,7 +560,7 @@ const MAJOR: ReadonlyArray<CardDef> = [
   }),
   major("The Ninefold Gate", {
     tags: ["key", "crown"],
-    ports: "N",
+    ports: "NS",
     power: 0,
     text: "2nd+ on the path: play two more cards. Always flip this face down afterwards.",
     effects: [fx.extraPlay(2, { when: pathPosition(2) }), fx.flip("down", self)],
@@ -611,9 +611,9 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["salt", "bone"],
     ports: "NES",
     power: 1,
-    text: "Ward one of your cards. 2nd+ on the path: destroy a face-down enemy card.",
+    text: "2nd+ on the path: ward one of your cards and destroy a face-down enemy card.",
     effects: [
-      fx.ward(one("own")),
+      fx.ward(one("own"), { when: pathPosition(2) }),
       fx.destroy(one("enemy", { face: "down" }), { when: pathPosition(2) }),
     ],
   }),
@@ -679,7 +679,7 @@ export const goalText = (goal: Goal) => {
     case "constellationColumns":
       return `Win if one of your constellations spans ${goal.n}+ columns.`;
     case "corners":
-      return `Win if one constellation of ${goal.size}+ cards holds all ${goal.n} corners of your mat.`;
+      return `Win if a constellation of ${goal.size}+ cards holds all ${goal.n} corners.`;
   }
 };
 
@@ -691,11 +691,11 @@ const GREAT_WORKS: ReadonlyArray<CardDef> = [
     size: 2,
   }),
   greatWork("The Moonwell", ["moon", "water"], { type: "constellationTag", n: 9, tag: "moon" }),
-  greatWork("The Unmaking", ["ash", "bone"], { type: "opponentVoid", n: 14 }),
+  greatWork("The Unmaking", ["ash", "bone"], { type: "opponentVoid", n: 13 }),
   greatWork("Pilgrim's Road", ["key", "salt"], { type: "pathLength", n: 8 }),
-  greatWork("The Sealed Vault", ["salt", "eye"], { type: "sigils", n: 13 }),
-  greatWork("The Four Winds", ["bell", "crown"], { type: "corners", n: 4, size: 8 }),
-  greatWork("The Unbroken Horizon", ["eye", "bell"], { type: "constellationColumns", n: 6 }),
+  greatWork("The Sealed Vault", ["salt", "eye"], { type: "sigils", n: 15 }),
+  greatWork("The Four Winds", ["bell", "crown"], { type: "corners", n: 4, size: 9 }),
+  greatWork("The Unbroken Horizon", ["eye", "bell"], { type: "constellationColumns", n: 7 }),
 ];
 
 /** Every card definition, keyed by id. */

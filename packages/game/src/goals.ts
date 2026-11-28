@@ -50,12 +50,14 @@ export const cornersHeld = (board: GoalBoard, seat: Seat, size: number) => {
   });
   let any = 0;
   let big = 0;
+  let best = 0;
   for (const c of constellations(board, seat)) {
     const n = c.cards.filter((id) => ids.includes(id)).length;
     any = Math.max(any, n);
     if (c.cards.length >= size) big = Math.max(big, n);
+    best = Math.max(best, n + Math.min(c.cards.length, size));
   }
-  return { any, big };
+  return { any, big, best };
 };
 
 /** Current measure toward `seat`'s Great Work. */
@@ -95,18 +97,19 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
           ...constellations(board, seat).map((c) => spanOf(board, seat, c.cards).columns),
         );
       case "corners": {
-        // Like the path goal: all corners read full only when that constellation is big enough.
-        const { any, big } = cornersHeld(board, seat, goal.size);
-        return big >= goal.n ? big : Math.min(any, goal.n - 1);
+        // Two things to gather, counted together: corners held, and cards in the constellation
+        // that holds them (up to the size asked for).
+        return cornersHeld(board, seat, goal.size).best;
       }
     }
   })();
-  return { current, target: goal.n };
+  return { current, target: goal.type === "corners" ? goal.n + goal.size : goal.n };
 };
 
 /** Whether `seat` has achieved their Great Work. */
 export const goalMet = (board: GoalBoard, seat: Seat) => {
   const goal = goalOf(board.players[seat].greatWork);
   if (goal.type === "pathLength") return board.players[seat].longestPath >= goal.n;
-  return goalProgress(board, seat).current >= goal.n;
+  const progress = goalProgress(board, seat);
+  return progress.current >= progress.target;
 };
