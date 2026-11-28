@@ -1,0 +1,154 @@
+import { getCard } from "./cards.ts";
+import { type Board, constellations, locate } from "./geometry.ts";
+import type { Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
+
+const WORDS = ["no", "one", "two", "three"];
+const count = (n: number) => WORDS[n] ?? String(n);
+const plural = (n: number, word: string) =>
+  `${n === 1 ? "a" : count(n)} ${word}${n === 1 ? "" : "s"}`;
+const article = (rest: string) => (/^[aeiou]/i.test(rest) ? `an ${rest}` : `a ${rest}`);
+const title = (tag: string) => tag[0]!.toUpperCase() + tag.slice(1);
+
+/** The target as card text words it: "a face-down enemy card", "one of your lesser cards". */
+const whose = (t: Target, showFaceUp = false, faceImplied = false) => {
+  if (t.pick === "self") return "this card";
+  const face = faceImplied
+    ? ""
+    : t.face === "down"
+      ? "face-down "
+      : t.face === "up" && showFaceUp
+        ? "face-up "
+        : "";
+  const kind = t.lesser ? "lesser " : "";
+  if (t.pick === "all") {
+    if (t.scope === "constellation") return "every card in this constellation";
+    if (t.side === "own") return `all your ${face}${kind}cards`;
+    if (t.side === "enemy") return `every ${face}${kind}enemy card`;
+    return `every ${face}${kind}card`;
+  }
+  const tag = t.tag ? `${title(t.tag)} ` : "";
+  if (t.side === "own")
+    return `${t.excludeSelf ? "another" : "one"} of your ${face}${kind}${tag}cards`;
+  if (t.side === "enemy") return article(`${face}${kind}${tag}enemy card`);
+  return `any ${face}${kind}${tag}card`;
+};
+
+const amountText = (a: Amount, resolved: number | null, word: string) =>
+  resolved !== null
+    ? plural(resolved, word)
+    : typeof a === "number"
+      ? plural(a, word)
+      : a.per === "before"
+        ? `a ${word} for each card before it on the path`
+        : `a ${word} per ${title(a.tag)} card in this constellation`;
+
+const within = (t: Target) =>
+  t.pick === "self" || t.side === "any"
+    ? "within its mat"
+    : t.side === "own"
+      ? "within your mat"
+      : "within their mat";
+
+/** Short plain description of one effect step, in the same words the cards use. */
+export const describeEffect = (e: CardEffect, resolved: number | null = null) => {
+  switch (e.op) {
+    case "draw":
+      return `Draw ${amountText(e.n, resolved, "card")}`;
+    case "search":
+      return `Search your deck for ${e.tag ? `a ${title(e.tag)}` : "any"} card`;
+    case "extraPlay":
+      return `Play ${count(resolved ?? e.n)} more card${(resolved ?? e.n) === 1 ? "" : "s"}`;
+    case "extendPath": {
+      const n = resolved ?? e.n;
+      return `The next path you invoke may be ${n} card${n === 1 ? "" : "s"} longer`;
+    }
+    case "move":
+      return `Move ${whose(e.target)} ${within(e.target)}`;
+    case "swap":
+      return `Swap two ${e.side === "enemy" ? "enemy cards" : e.side === "own" ? "of your cards" : "cards on one mat"}`;
+    case "rotate":
+      return `Reverse ${whose(e.target, true)}, or turn it back upright`;
+    case "flip":
+      // "Flip one of your lesser cards face up": face-down is implied, as on the cards.
+      return `Flip ${whose(e.target, false, e.to === "up" && e.target.pick === "one")} face ${e.to}`;
+    case "destroy":
+      return `Destroy ${whose(e.target)}`;
+    case "bounce":
+      return `Return ${whose(e.target)} to ${e.target.pick !== "self" && e.target.side === "own" ? "your" : "its owner's"} hand`;
+    case "ward":
+      return `Ward ${whose(e.target)}`;
+    case "mark":
+      return typeof e.n === "object" && e.n.per === "before" && resolved === null
+        ? `Put a sigil on ${whose(e.target)} for each card before it on the path`
+        : `Put ${amountText(e.n, resolved, "sigil")} on ${whose(e.target)}`;
+    case "discard":
+      return `Your opponent discards ${plural(resolved ?? e.n, "random hand card")}`;
+  }
+};
+
+export type EffectPreview = {
+  readonly op: CardEffect["op"];
+  readonly kind: EffectKind;
+  readonly text: string;
+  /** False when its condition fails on this path, so it will be skipped. */
+  readonly active: boolean;
+};
+
+export type CardPreview = {
+  readonly card: CardId;
+  readonly def: string;
+  /** 0-based position on the path. */
+  readonly index: number;
+  readonly effects: ReadonlyArray<EffectPreview>;
+};
+
+/**
+ * What each card on `path` would do if invoked, in resolution order. Static: targets are
+ * not chosen and hidden information is not consulted. Works on a `PlayerView` too.
+ */
+export const previewInvoke = (
+  board: Board,
+  seat: Seat,
+  path: ReadonlyArray<CardId>,
+): ReadonlyArray<CardPreview> => {
+  const len = path.length;
+  const group = constellations(board, seat).find((c) => c.cards.includes(path[0] ?? ""));
+  const slotOf = (id: CardId) => locate(board, id)?.slot ?? null;
+  const tagCount = (tag: string) =>
+    (group?.cards ?? []).filter((id) =>
+      getCard(slotOf(id)?.def ?? null).tags.some((t) => t === tag),
+    ).length;
+  const resolving =
+    board.config.resolution === "path"
+      ? path.map((card, index) => ({ card, index, boost: 0 }))
+      : len > 0
+        ? [{ card: path[len - 1]!, index: len - 1, boost: len - 1 }]
+        : [];
+  return resolving.map(({ card, index, boost }) => {
+    const slot = slotOf(card);
+    const def = getCard(slot?.def ?? null);
+    const effects = slot?.reversed && def.reversed ? def.reversed : def.effects;
+    return {
+      card,
+      def: def.id,
+      index,
+      effects: effects.map((e) => {
+        const active = !e.when
+          ? true
+          : e.when.if === "pathPosition"
+            ? index + 1 >= e.when.n
+            : index === len - 1 && len >= e.when.n;
+        const amount = "n" in e ? e.n : null;
+        const resolved =
+          amount === null
+            ? null
+            : typeof amount === "number"
+              ? amount + Math.floor(boost / 2)
+              : amount.per === "before"
+                ? index
+                : tagCount(amount.tag);
+        return { op: e.op, kind: e.kind, text: describeEffect(e, resolved), active };
+      }),
+    };
+  });
+};

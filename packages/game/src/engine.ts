@@ -1,0 +1,909 @@
+import { Result } from "effect";
+import { getCard } from "./cards.ts";
+import { validateDeck } from "./decks.ts";
+import {
+  cellIndex,
+  connections,
+  constellations,
+  inBounds,
+  indexCell,
+  isConnectedPath,
+  other,
+  pathsFrom,
+  reachOf,
+} from "./geometry.ts";
+import { goalMet } from "./goals.ts";
+import { randomInt, seedFrom, shuffle } from "./rng.ts";
+import type {
+  Action,
+  ActionError,
+  Amount,
+  CardId,
+  DeckList,
+  CardEffect,
+  Frame,
+  GameEvent,
+  GameState,
+  PlayerState,
+  Prompt,
+  RulesConfig,
+  Seat,
+  SkipReason,
+  Slot,
+  Target,
+  Winner,
+} from "./schema.ts";
+
+// ---------------------------------------------------------------------------
+// Drafts: applyAction clones the state once and mutates the clone locally.
+// ---------------------------------------------------------------------------
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type DSlot = Mutable<Slot>;
+type DPlayer = Omit<Mutable<PlayerState>, "deck" | "hand" | "void"> & {
+  deck: CardId[];
+  hand: CardId[];
+  void: CardId[];
+};
+type DPending = {
+  seat: Seat;
+  queue: Frame[];
+  current: Frame | null;
+  picked: CardId | null;
+  prompt: Prompt | null;
+};
+type Draft = {
+  config: RulesConfig;
+  turn: number;
+  active: Seat;
+  rng: number;
+  cards: GameState["cards"];
+  players: [DPlayer, DPlayer];
+  mats: [(DSlot | null)[], (DSlot | null)[]];
+  pending: DPending | null;
+  winner: Winner;
+};
+
+const clonePlayer = (p: PlayerState): DPlayer => ({
+  ...p,
+  deck: [...p.deck],
+  hand: [...p.hand],
+  void: [...p.void],
+});
+
+const clone = (s: GameState): Draft => ({
+  ...s,
+  players: [clonePlayer(s.players[0]), clonePlayer(s.players[1])],
+  mats: [s.mats[0].map((x) => x && { ...x }), s.mats[1].map((x) => x && { ...x })],
+  pending: s.pending && { ...s.pending, queue: [...s.pending.queue] },
+});
+
+type Ctx = { d: Draft; ev: GameEvent[] };
+
+const fail = (code: ActionError["code"], message: string) =>
+  Result.fail<ActionError>({ _tag: "ActionError", code, message });
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+/**
+ * Start a game. Decks are validated; ids are assigned randomly so they reveal neither
+ * deck order nor list position. Seat 0 starts.
+ */
+/**
+ * Instance id: seat digit then base-26 letters (`1a`..`1x`, `2a`..`2x`). Never shaped like a
+ * cell (`a1`), so a bare reference is never ambiguous. Assigned after a shuffle, so an id
+ * says nothing about deck order or contents.
+ */
+const cardId = (seat: Seat, i: number) => {
+  let letters = "";
+  for (let n = i; ; n = Math.floor(n / 26) - 1) {
+    letters = String.fromCharCode(97 + (n % 26)) + letters;
+    if (n < 26) break;
+  }
+  return `${seat + 1}${letters}`;
+};
+
+export const createGame = (
+  config: RulesConfig,
+  decks: readonly [DeckList, DeckList],
+  seed: string | number,
+) => {
+  for (const seat of [0, 1] as const) {
+    const problems = validateDeck(decks[seat]);
+    if (problems.length > 0) return fail("BadDeck", `Seat ${seat} deck: ${problems.join("; ")}`);
+  }
+  let rng = seedFrom(seed);
+  const cards: Record<CardId, { def: string; owner: Seat }> = {};
+  const players = ([0, 1] as const).map((seat): DPlayer => {
+    const [labelled, r1] = shuffle(decks[seat].cards, rng);
+    const ids = labelled.map((def, i) => {
+      const id = cardId(seat, i);
+      cards[id] = { def, owner: seat };
+      return id;
+    });
+    const [deck, r2] = shuffle(ids, r1);
+    rng = r2;
+    return {
+      greatWork: decks[seat].greatWork,
+      deck,
+      hand: [],
+      void: [],
+      plays: 0,
+      flips: 0,
+      pathBonus: 0,
+      longestPath: 0,
+    };
+  });
+  const d: Draft = {
+    config,
+    turn: 1,
+    active: 0,
+    rng,
+    cards,
+    players: [players[0]!, players[1]!],
+    mats: [
+      Array.from({ length: config.cols * config.rows }, () => null),
+      Array.from({ length: config.cols * config.rows }, () => null),
+    ],
+    pending: null,
+    winner: null,
+  };
+  const ctx: Ctx = { d, ev: [] };
+  for (const seat of [0, 1] as const) drawCards(ctx, seat, config.openingHand);
+  startTurn(ctx, 0, config.firstPlayerDraws);
+  return Result.succeed<GameState>(d);
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const drawCards = ({ d, ev }: Ctx, seat: Seat, n: number) => {
+  const p = d.players[seat];
+  let drawn = 0;
+  for (let i = 0; i < n && p.deck.length > 0; i++) {
+    const card = p.deck.shift()!;
+    p.hand.push(card);
+    ev.push({ type: "drew", seat, card, def: d.cards[card]!.def });
+    drawn++;
+  }
+  return drawn;
+};
+
+const startTurn = (ctx: Ctx, seat: Seat, draw: boolean) => {
+  const { d, ev } = ctx;
+  d.active = seat;
+  for (const slot of d.mats[seat]) if (slot) slot.spent = false;
+  const p = d.players[seat];
+  p.plays = 1;
+  p.flips = d.config.flipCost === "free" ? 1 : 0;
+  p.pathBonus = 0;
+  ev.push({ type: "turnStarted", seat, turn: d.turn });
+  if (draw) drawCards(ctx, seat, 1);
+};
+
+const findSlot = (d: Draft, card: CardId) => {
+  for (const mat of [0, 1] as const) {
+    const index = d.mats[mat].findIndex((s) => s?.id === card);
+    if (index >= 0) return { mat, index, slot: d.mats[mat][index]! };
+  }
+  return null;
+};
+
+const removeFromMat = (d: Draft, card: CardId) => {
+  const found = findSlot(d, card);
+  if (found) d.mats[found.mat][found.index] = null;
+  return found;
+};
+
+const emptyCells = (d: Draft, mat: Seat) =>
+  d.mats[mat].flatMap((s, i) => (s ? [] : [indexCell(d.config, i)]));
+
+const effectsOf = (slot: Slot) => {
+  const def = getCard(slot.def);
+  return slot.reversed && def.reversed ? def.reversed : def.effects;
+};
+
+const groupOf = (d: Draft, mat: Seat, card: CardId) =>
+  constellations(d, mat).find((c) => c.cards.includes(card));
+
+const amountOf = (d: Draft, frame: Frame, amount: Amount, mat: Seat) => {
+  if (typeof amount === "number") return amount + Math.floor(frame.boost / 2);
+  if (amount.per === "before") return Math.max(0, frame.index);
+  const group = groupOf(d, mat, frame.source);
+  if (!group) return 0;
+  return group.cards.filter((id) =>
+    getCard(findSlot(d, id)?.slot.def ?? null).tags.includes(amount.tag),
+  ).length;
+};
+
+const conditionHolds = (frame: Frame, effect: CardEffect) => {
+  const when = effect.when;
+  if (!when) return true;
+  if (frame.index < 0) return false;
+  if (when.if === "pathPosition") return frame.index + 1 >= when.n;
+  return frame.index === frame.pathLength - 1 && frame.pathLength >= when.n;
+};
+
+/** Sigils a card can still take under the cap. */
+const room = (config: RulesConfig, slot: Slot) =>
+  config.sigilCap > 0 ? Math.max(0, config.sigilCap - slot.sigils) : Number.POSITIVE_INFINITY;
+
+/** Mats an effect's side refers to, for the acting seat. */
+const matsFor = (seat: Seat, side: "own" | "enemy" | "any"): ReadonlyArray<Seat> =>
+  side === "own" ? [seat] : side === "enemy" ? [other(seat)] : [seat, other(seat)];
+
+/** Whether `op` can do anything to this card. */
+const affects = (d: Draft, seat: Seat, effect: CardEffect, mat: Seat, slot: DSlot) => {
+  switch (effect.op) {
+    case "move":
+      return d.mats[mat].some((s) => s === null);
+    case "rotate":
+      return slot.face === "up";
+    case "flip":
+      return effect.to === "down"
+        ? slot.face === "up"
+        : slot.face === "down" && slot.owner === seat && mat === seat;
+    case "ward":
+      return !slot.ward;
+    case "mark":
+      return slot.face === "up" && room(d.config, slot) > 0;
+    default:
+      return true;
+  }
+};
+
+const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, target: Target) => {
+  if (target.pick === "self") {
+    const found = findSlot(d, frame.source);
+    return found && affects(d, seat, effect, found.mat, found.slot) ? [found.slot.id] : [];
+  }
+  const out: CardId[] = [];
+  for (const mat of matsFor(seat, target.side)) {
+    const scope =
+      target.pick === "all" && target.scope === "constellation"
+        ? new Set(mat === seat ? (groupOf(d, mat, frame.source)?.cards ?? []) : [])
+        : null;
+    for (const slot of d.mats[mat]) {
+      if (!slot) continue;
+      if (scope && !scope.has(slot.id)) continue;
+      if (target.face && slot.face !== target.face) continue;
+      if (target.lesser && getCard(slot.def).type !== "lesser") continue;
+      if (target.pick === "one") {
+        if (target.excludeSelf && slot.id === frame.source) continue;
+        if (target.tag && (slot.face !== "up" || !getCard(slot.def).tags.includes(target.tag)))
+          continue;
+      }
+      if (affects(d, seat, effect, mat, slot)) out.push(slot.id);
+    }
+  }
+  return out;
+};
+
+/**
+ * The `effect` event for a resolved step. It is inserted at `at` (the event count when the
+ * step began), so it reads as the headline before the detail events it caused.
+ */
+const emitEffect = (
+  { d, ev }: Ctx,
+  seat: Seat,
+  frame: Frame,
+  targets: ReadonlyArray<CardId>,
+  n: number,
+  at: number,
+) =>
+  ev.splice(at, 0, {
+    type: "effect",
+    seat,
+    source: frame.source,
+    def: d.cards[frame.source]?.def ?? "?",
+    op: frame.effect.op,
+    kind: frame.effect.kind,
+    targets,
+    n,
+  });
+
+const emitSkip = ({ d, ev }: Ctx, seat: Seat, frame: Frame, reason: SkipReason) =>
+  ev.push({
+    type: "skipped",
+    seat,
+    source: frame.source,
+    def: d.cards[frame.source]?.def ?? "?",
+    op: frame.effect.op,
+    kind: frame.effect.kind,
+    reason,
+    ...(reason === "condition" && frame.effect.when ? { when: frame.effect.when } : {}),
+  });
+
+const reveal = (ctx: Ctx, card: CardId, front: boolean) => {
+  const { d } = ctx;
+  const found = findSlot(d, card);
+  if (!found) return;
+  const effects = getCard(found.slot.def).reveal ?? [];
+  if (effects.length === 0) return;
+  const frames = effects.map((effect): Frame => ({
+    source: card,
+    effect,
+    index: -1,
+    pathLength: 0,
+    boost: 0,
+  }));
+  if (!d.pending)
+    d.pending = { seat: found.slot.owner, queue: [], current: null, picked: null, prompt: null };
+  if (front) d.pending.queue.unshift(...frames);
+  else d.pending.queue.push(...frames);
+};
+
+/**
+ * Apply a single-card op once its target is known. Returns false if a ward stopped it.
+ * `move` is not handled here (it needs a cell).
+ */
+const applyToCard = (ctx: Ctx, seat: Seat, frame: Frame, card: CardId, revealed: CardId[]) => {
+  const { d, ev } = ctx;
+  const found = findSlot(d, card);
+  if (!found) return false;
+  const { mat, slot } = found;
+  const effect = frame.effect;
+  const cell = indexCell(d.config, found.index);
+  if (mat !== seat && slot.ward) {
+    slot.ward = false;
+    ev.push({ type: "wardBroken", mat, card });
+    return false;
+  }
+  switch (effect.op) {
+    case "rotate":
+      slot.reversed = !slot.reversed;
+      ev.push({ type: "rotated", mat, card, reversed: slot.reversed });
+      return true;
+    case "flip":
+      slot.face = effect.to;
+      // Effects flip cards face up upright; only the flip action lets you choose.
+      if (effect.to === "up") slot.reversed = false;
+      ev.push({
+        type: "flipped",
+        seat,
+        card,
+        def: slot.def,
+        mat,
+        cell,
+        to: effect.to,
+        reversed: slot.reversed,
+      });
+      if (effect.to === "up") revealed.push(card);
+      return true;
+    case "destroy":
+      removeFromMat(d, card);
+      d.players[slot.owner].void.push(card);
+      ev.push({
+        type: "destroyed",
+        mat,
+        card,
+        def: d.cards[card]!.def,
+        owner: slot.owner,
+        cell,
+        reason: "effect",
+      });
+      return true;
+    case "bounce":
+      removeFromMat(d, card);
+      d.players[slot.owner].hand.push(card);
+      ev.push({
+        type: "returned",
+        mat,
+        card,
+        def: d.cards[card]!.def,
+        owner: slot.owner,
+        cell,
+        face: slot.face,
+      });
+      return true;
+    case "ward":
+      slot.ward = true;
+      ev.push({ type: "warded", mat, card });
+      return true;
+    case "mark": {
+      const n = Math.min(amountOf(d, frame, effect.n, seat), room(d.config, slot));
+      slot.sigils += n;
+      ev.push({ type: "marked", mat, card, n, total: slot.sigils });
+      return true;
+    }
+    default:
+      return false;
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Resolution queue
+// ---------------------------------------------------------------------------
+
+const prompt = (d: Draft, frame: Frame, p: Prompt) => {
+  d.pending!.current = frame;
+  d.pending!.prompt = p;
+};
+
+/** Resolve one frame. May open a prompt instead of finishing. */
+const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
+  const { d, ev } = ctx;
+  const at = ev.length;
+  const effect = frame.effect;
+  const source = findSlot(d, frame.source);
+  if (!source || source.slot.face !== "up") return emitSkip(ctx, seat, frame, "gone");
+  if (!conditionHolds(frame, effect)) return emitSkip(ctx, seat, frame, "condition");
+  const base = { seat, source: frame.source, op: effect.op, kind: effect.kind };
+  switch (effect.op) {
+    case "draw": {
+      const n = drawCards(ctx, seat, amountOf(d, frame, effect.n, seat));
+      return emitEffect(ctx, seat, frame, [], n, at);
+    }
+    case "extraPlay": {
+      const n = amountOf(d, frame, effect.n, seat);
+      d.players[seat].plays += n;
+      ev.push({ type: "extraPlay", seat, n });
+      return emitEffect(ctx, seat, frame, [], n, at);
+    }
+    case "extendPath": {
+      const n = amountOf(d, frame, effect.n, seat);
+      d.players[seat].pathBonus += n;
+      ev.push({ type: "pathExtended", seat, n });
+      return emitEffect(ctx, seat, frame, [], n, at);
+    }
+    case "discard": {
+      const foe = d.players[other(seat)];
+      const n = amountOf(d, frame, effect.n, seat);
+      const gone: CardId[] = [];
+      for (let i = 0; i < n && foe.hand.length > 0; i++) {
+        const [j, rng] = randomInt(d.rng, foe.hand.length);
+        d.rng = rng;
+        const [card] = foe.hand.splice(j, 1);
+        foe.void.push(card!);
+        gone.push(card!);
+        ev.push({ type: "discarded", seat: other(seat), card: card!, def: d.cards[card!]!.def });
+      }
+      if (gone.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      return emitEffect(ctx, seat, frame, gone, gone.length, at);
+    }
+    case "search": {
+      const seen = new Set<string>();
+      const options = d.players[seat].deck.flatMap((id) => {
+        const def = d.cards[id]!.def;
+        if (seen.has(def)) return [];
+        if (effect.tag && !getCard(def).tags.includes(effect.tag)) return [];
+        seen.add(def);
+        return [{ id, def }];
+      });
+      // Alphabetical, so the prompt says nothing about deck order.
+      const label = (def: string) => `${getCard(def).name} ${getCard(def).suit ?? ""}`;
+      options.sort((a, b) => label(a.def).localeCompare(label(b.def)));
+      if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      return prompt(d, frame, { type: "chooseDeckCard", ...base, options });
+    }
+    case "swap": {
+      const options = matsFor(seat, effect.side).flatMap((mat) => {
+        const ids = d.mats[mat].flatMap((s) => (s ? [s.id] : []));
+        return ids.length >= 2 ? ids : [];
+      });
+      if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      return prompt(d, frame, { type: "chooseCard", ...base, options });
+    }
+    case "move":
+    case "rotate":
+    case "flip":
+    case "destroy":
+    case "bounce":
+    case "ward":
+    case "mark": {
+      const targets = candidates(d, seat, frame, effect, effect.target);
+      if (targets.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      if (effect.target.pick === "one")
+        return prompt(d, frame, { type: "chooseCard", ...base, options: targets });
+      if (effect.op === "move") return emitSkip(ctx, seat, frame, "noTarget");
+      const revealed: CardId[] = [];
+      const hit = targets.filter((t) => applyToCard(ctx, seat, frame, t, revealed));
+      for (const card of [...revealed].reverse()) reveal(ctx, card, true);
+      return emitEffect(ctx, seat, frame, hit, hit.length, at);
+    }
+  }
+};
+
+const runQueue = (ctx: Ctx) => {
+  const { d } = ctx;
+  while (d.pending && !d.pending.prompt) {
+    const frame = d.pending.queue.shift();
+    if (!frame) {
+      d.pending = null;
+      break;
+    }
+    resolveFrame(ctx, d.pending.seat, frame);
+  }
+};
+
+const closePrompt = (d: Draft) => {
+  d.pending!.prompt = null;
+  d.pending!.current = null;
+  d.pending!.picked = null;
+};
+
+/** Answer the open prompt. `choice` null means skip. */
+const answer = (ctx: Ctx, seat: Seat, action: Action) => {
+  const { d, ev } = ctx;
+  const at = ev.length;
+  const pending = d.pending!;
+  const p = pending.prompt!;
+  const frame = pending.current!;
+  const effect = frame.effect;
+
+  if (action.type === "skip") {
+    if (p.type === "chooseDeckCard") reshuffle(d, seat);
+    closePrompt(d);
+    return emitSkip(ctx, seat, frame, "declined");
+  }
+
+  if (action.type === "pickCell") {
+    if (p.type !== "chooseCell") return "Expected a card, not a cell";
+    if (!p.options.some((c) => c.x === action.cell.x && c.y === action.cell.y))
+      return "That cell is not an option";
+    const found = findSlot(d, p.card)!;
+    const to = cellIndex(d.config, action.cell);
+    d.mats[found.mat][found.index] = null;
+    d.mats[found.mat][to] = found.slot;
+    ev.push({
+      type: "moved",
+      mat: found.mat,
+      card: p.card,
+      from: indexCell(d.config, found.index),
+      to: action.cell,
+    });
+    closePrompt(d);
+    return emitEffect(ctx, seat, frame, [p.card], 1, at);
+  }
+
+  if (action.type !== "pickCard") return "Expected a choice";
+  if (p.type === "chooseCell") return "Expected a cell";
+
+  if (p.type === "chooseDeckCard") {
+    if (!p.options.some((o) => o.id === action.card)) return "That card is not an option";
+    const player = d.players[seat];
+    player.deck = player.deck.filter((id) => id !== action.card);
+    player.hand.push(action.card);
+    ev.push({ type: "searched", seat, card: action.card, def: d.cards[action.card]!.def });
+    reshuffle(d, seat);
+    closePrompt(d);
+    return emitEffect(ctx, seat, frame, [action.card], 1, at);
+  }
+
+  if (!p.options.includes(action.card)) return "That card is not an option";
+  const found = findSlot(d, action.card)!;
+  const wardStops = found.mat !== seat && found.slot.ward;
+
+  if (effect.op === "swap") {
+    if (wardStops) {
+      found.slot.ward = false;
+      ev.push({ type: "wardBroken", mat: found.mat, card: action.card });
+      closePrompt(d);
+      return emitSkip(ctx, seat, frame, "warded");
+    }
+    if (pending.picked === null) {
+      pending.picked = action.card;
+      pending.prompt = {
+        ...p,
+        options: d.mats[found.mat].flatMap((s) => (s && s.id !== action.card ? [s.id] : [])),
+      };
+      return;
+    }
+    const first = findSlot(d, pending.picked)!;
+    d.mats[first.mat][first.index] = found.slot;
+    d.mats[found.mat][found.index] = first.slot;
+    ev.push({
+      type: "swapped",
+      mat: found.mat,
+      a: first.slot.id,
+      b: found.slot.id,
+      cellA: indexCell(d.config, found.index),
+      cellB: indexCell(d.config, first.index),
+    });
+    closePrompt(d);
+    return emitEffect(ctx, seat, frame, [first.slot.id, found.slot.id], 2, at);
+  }
+
+  if (effect.op === "move") {
+    if (wardStops) {
+      found.slot.ward = false;
+      ev.push({ type: "wardBroken", mat: found.mat, card: action.card });
+      closePrompt(d);
+      return emitSkip(ctx, seat, frame, "warded");
+    }
+    pending.prompt = {
+      type: "chooseCell",
+      seat,
+      source: frame.source,
+      op: effect.op,
+      kind: effect.kind,
+      card: action.card,
+      mat: found.mat,
+      options: emptyCells(d, found.mat),
+    };
+    return;
+  }
+
+  const revealed: CardId[] = [];
+  const done = applyToCard(ctx, seat, frame, action.card, revealed);
+  closePrompt(d);
+  if (!done) return emitSkip(ctx, seat, frame, "warded");
+  for (const card of revealed) reveal(ctx, card, true);
+  return emitEffect(ctx, seat, frame, [action.card], 1, at);
+};
+
+const reshuffle = (d: Draft, seat: Seat) => {
+  const [deck, rng] = shuffle(d.players[seat].deck, d.rng);
+  d.players[seat].deck = deck;
+  d.rng = rng;
+};
+
+// ---------------------------------------------------------------------------
+// Main-phase actions
+// ---------------------------------------------------------------------------
+
+const isFull = (d: Draft, mat: Seat) => d.mats[mat].every((s) => s !== null);
+
+const play = (ctx: Ctx, seat: Seat, action: Extract<Action, { type: "play" }>) => {
+  const { d, ev } = ctx;
+  const p = d.players[seat];
+  const mat = action.mat ?? seat;
+  if (p.plays <= 0) return fail("NoPlaysLeft", "No plays left this turn");
+  if (!p.hand.includes(action.card)) return fail("NotInHand", "That card is not in your hand");
+  if (!inBounds(d.config, action.cell)) return fail("BadCell", "That cell is off the mat");
+  if (mat !== seat && !(d.config.hexPlay && action.placement === "down"))
+    return fail("BadCell", "You can only play face down onto the enemy mat when hex play is on");
+  const i = cellIndex(d.config, action.cell);
+  const occupant = d.mats[mat][i];
+  if (occupant) {
+    if (!(d.config.fullMat === "replace" && mat === seat && isFull(d, seat)))
+      return fail("CellTaken", "That cell is taken");
+    d.mats[mat][i] = null;
+    d.players[occupant.owner].void.push(occupant.id);
+    ev.push({
+      type: "destroyed",
+      mat,
+      card: occupant.id,
+      def: d.cards[occupant.id]!.def,
+      owner: occupant.owner,
+      cell: action.cell,
+      reason: "replaced",
+    });
+  }
+  p.hand = p.hand.filter((c) => c !== action.card);
+  p.plays -= 1;
+  d.mats[mat][i] = {
+    id: action.card,
+    def: d.cards[action.card]!.def,
+    owner: seat,
+    face: action.placement === "down" ? "down" : "up",
+    reversed: action.placement === "reversed",
+    spent: false,
+    ward: false,
+    sigils: 0,
+  };
+  ev.push({
+    type: "played",
+    seat,
+    card: action.card,
+    def: d.cards[action.card]!.def,
+    mat,
+    cell: action.cell,
+    placement: action.placement,
+  });
+  return null;
+};
+
+const flip = (ctx: Ctx, seat: Seat, action: Extract<Action, { type: "flip" }>) => {
+  const { d, ev } = ctx;
+  const p = d.players[seat];
+  const found = findSlot(d, action.card);
+  if (!found || found.mat !== seat || found.slot.owner !== seat || found.slot.face !== "down")
+    return fail("NotFlippable", "You can only flip your own face-down cards in your spread");
+  if (d.config.flipCost === "free") {
+    if (p.flips <= 0) return fail("NoPlaysLeft", "No flips left this turn");
+    p.flips -= 1;
+  } else {
+    if (p.plays <= 0) return fail("NoPlaysLeft", "Flipping uses your play, and none are left");
+    p.plays -= 1;
+  }
+  found.slot.face = "up";
+  found.slot.reversed = action.reversed;
+  ev.push({
+    type: "flipped",
+    seat,
+    card: action.card,
+    def: found.slot.def,
+    mat: seat,
+    cell: indexCell(d.config, found.index),
+    to: "up",
+    reversed: action.reversed,
+  });
+  reveal(ctx, action.card, false);
+  return null;
+};
+
+const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
+  const { d, ev } = ctx;
+  if (!isConnectedPath(d, seat, path))
+    return fail("BadPath", "Path must be connected face-up cards in your spread, no repeats");
+  const group = groupOf(d, seat, path[0]!)!;
+  if (group.spent) return fail("Spent", "That constellation is spent until your next turn");
+  const p = d.players[seat];
+  const reach = reachOf(d.config, group.power, p.pathBonus);
+  if (path.length > reach) return fail("PathTooLong", `This constellation reaches ${reach} cards`);
+  for (const id of group.cards) findSlot(d, id)!.slot.spent = true;
+  p.pathBonus = 0;
+  p.longestPath = Math.max(p.longestPath, path.length);
+  ev.push({
+    type: "invoked",
+    seat,
+    path,
+    cells: path.map((id) => indexCell(d.config, findSlot(d, id)!.index)),
+    constellation: group.cards,
+    power: group.power,
+  });
+  const len = path.length;
+  const resolving =
+    d.config.resolution === "path"
+      ? path.map((id, index) => ({ id, index, boost: 0 }))
+      : [{ id: path[len - 1]!, index: len - 1, boost: len - 1 }];
+  const queue = resolving.flatMap(({ id, index, boost }) =>
+    effectsOf(findSlot(d, id)!.slot).map((effect): Frame => ({
+      source: id,
+      effect,
+      index,
+      pathLength: len,
+      boost,
+    })),
+  );
+  d.pending = { seat, queue, current: null, picked: null, prompt: null };
+  return null;
+};
+
+const endTurn = (ctx: Ctx, seat: Seat) => {
+  const { d, ev } = ctx;
+  const p = d.players[seat];
+  p.plays = 0;
+  p.flips = 0;
+  p.pathBonus = 0;
+  ev.push({ type: "turnEnded", seat });
+  d.turn += 1;
+  if (d.config.turnLimit > 0 && d.turn > d.config.turnLimit * 2) {
+    d.winner = "draw";
+    ev.push({ type: "drawn", reason: "turnLimit" });
+    return;
+  }
+  startTurn(ctx, other(seat), true);
+};
+
+const checkWin = ({ d, ev }: Ctx) => {
+  if (d.winner !== null) return;
+  const met = [goalMet(d, 0), goalMet(d, 1)] as const;
+  const winner: Seat | null = met[0] && met[1] ? d.active : met[0] ? 0 : met[1] ? 1 : null;
+  if (winner === null) return;
+  d.winner = winner;
+  d.pending = null;
+  ev.push({ type: "won", seat: winner, reason: "greatWork" });
+};
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/**
+ * Apply one action for `seat`. Never throws for illegal input: returns an `ActionError`.
+ * On success returns the new state and every event, unredacted (see `eventsFor`).
+ */
+export const applyAction = (state: GameState, seat: Seat, action: Action) => {
+  if (state.winner !== null) return fail("GameOver", "The game is over");
+  const ctx: Ctx = { d: clone(state), ev: [] };
+  const { d, ev } = ctx;
+
+  if (action.type === "concede") {
+    d.winner = other(seat);
+    d.pending = null;
+    ev.push({ type: "won", seat: other(seat), reason: "concede" });
+    return Result.succeed({ state: d as GameState, events: ev });
+  }
+
+  const pending = d.pending;
+  if (pending?.prompt) {
+    if (pending.prompt.seat !== seat) return fail("NotYourTurn", "Waiting on the other player");
+    if (action.type !== "pickCard" && action.type !== "pickCell" && action.type !== "skip")
+      return fail("PromptPending", "Answer the open prompt first");
+    const problem = answer(ctx, seat, action);
+    if (typeof problem === "string") return fail("BadChoice", problem);
+  } else {
+    if (seat !== d.active) return fail("NotYourTurn", "It is not your turn");
+    const problem = (() => {
+      switch (action.type) {
+        case "play":
+          return play(ctx, seat, action);
+        case "flip":
+          return flip(ctx, seat, action);
+        case "invoke":
+          return invoke(ctx, seat, action.path);
+        case "endTurn":
+          endTurn(ctx, seat);
+          return null;
+        case "pickCard":
+        case "pickCell":
+        case "skip":
+          return fail("NoPrompt", "There is nothing to answer");
+      }
+    })();
+    if (problem) return problem;
+  }
+  runQueue(ctx);
+  checkWin(ctx);
+  return Result.succeed({ state: d as GameState, events: ev });
+};
+
+/**
+ * Every action `seat` may take right now, except `concede` (always allowed).
+ * With a prompt open: each option plus `skip`. Every result is accepted by `applyAction`.
+ */
+export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action> => {
+  if (state.winner !== null) return [];
+  const pending = state.pending;
+  if (pending?.prompt) {
+    const p = pending.prompt;
+    if (p.seat !== seat) return [];
+    const skip: Action = { type: "skip" };
+    if (p.type === "chooseCell")
+      return [...p.options.map((cell): Action => ({ type: "pickCell", cell })), skip];
+    if (p.type === "chooseDeckCard")
+      return [...p.options.map((o): Action => ({ type: "pickCard", card: o.id })), skip];
+    return [...p.options.map((card): Action => ({ type: "pickCard", card })), skip];
+  }
+  if (seat !== state.active) return [];
+  const { config } = state;
+  const player = state.players[seat];
+  const out: Action[] = [];
+  if (player.plays > 0) {
+    const mine = state.mats[seat];
+    const free = mine.flatMap((s, i) => (s ? [] : [indexCell(config, i)]));
+    const cells =
+      free.length === 0 && config.fullMat === "replace"
+        ? mine.map((_, i) => indexCell(config, i))
+        : free;
+    for (const card of player.hand) {
+      for (const cell of cells)
+        for (const placement of ["upright", "reversed", "down"] as const)
+          out.push({ type: "play", card, cell, placement });
+      if (config.hexPlay)
+        state.mats[other(seat)].forEach((s, i) => {
+          if (!s)
+            out.push({
+              type: "play",
+              card,
+              cell: indexCell(config, i),
+              placement: "down",
+              mat: other(seat),
+            });
+        });
+    }
+  }
+  const canFlip = config.flipCost === "free" ? player.flips > 0 : player.plays > 0;
+  if (canFlip)
+    for (const slot of state.mats[seat])
+      if (slot && slot.face === "down" && slot.owner === seat)
+        for (const reversed of [false, true]) out.push({ type: "flip", card: slot.id, reversed });
+  const adj = connections(state, seat);
+  for (const group of constellations(state, seat)) {
+    if (group.spent) continue;
+    const reach = reachOf(config, group.power, player.pathBonus);
+    for (const start of group.cards)
+      for (const path of pathsFrom(adj, start, reach)) out.push({ type: "invoke", path });
+  }
+  out.push({ type: "endTurn" });
+  return out;
+};
+
+/** The seat that must act next (prompt owner or active player), or null when the game is over. */
+export const actingSeat = (state: GameState): Seat | null =>
+  state.winner !== null ? null : (state.pending?.prompt?.seat ?? state.active);

@@ -1,0 +1,23 @@
+{
+  "name": "@asterism/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/lib.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@asterism/game": "workspace:*",
+    "@asterism/protocol": "workspace:*",
+    "@effect/platform-bun": "4.1.5",
+    "@effect/sql-pg": "4.1.5",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  }
+}

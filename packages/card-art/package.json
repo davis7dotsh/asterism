@@ -1,0 +1,20 @@
+{
+  "name": "@asterism/card-art",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./CardFace.svelte": "./src/CardFace.svelte"
+  },
+  "scripts": {
+    "sheet": "bun scripts/sheet.ts",
+    "paint": "bun paint/cli.ts"
+  },
+  "dependencies": {
+    "@asterism/game": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}

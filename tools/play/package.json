@@ -1,0 +1,22 @@
+{
+  "name": "@asterism/play",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "asterism-play": "./src/index.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "play": "bun src/index.ts"
+  },
+  "dependencies": {
+    "@asterism/game": "workspace:*",
+    "@asterism/protocol": "workspace:*",
+    "@asterism/server": "workspace:*",
+    "effect": "catalog:",
+    "playwright": "^1.65.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  }
+}

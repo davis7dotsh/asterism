@@ -1,0 +1,243 @@
+import { getCard } from "./cards.ts";
+import type { CardId, Cell, Mat, Port, RulesConfig, Seat, Slot } from "./schema.ts";
+
+/** Anything with mats and rules: a `GameState` or a `PlayerView`. */
+export type Board = {
+  readonly config: RulesConfig;
+  readonly mats: readonly [Mat, Mat];
+};
+
+/** A board that also knows each player's pending path bonus. */
+export type BoardWithBonus = Board & {
+  readonly players: readonly [{ readonly pathBonus: number }, { readonly pathBonus: number }];
+};
+
+const STEP: Record<Port, readonly [number, number]> = {
+  N: [0, -1],
+  E: [1, 0],
+  S: [0, 1],
+  W: [-1, 0],
+};
+const OPPOSITE: Record<Port, Port> = { N: "S", E: "W", S: "N", W: "E" };
+
+export const other = (seat: Seat): Seat => (seat === 0 ? 1 : 0);
+
+export const cellIndex = (config: RulesConfig, cell: Cell) => cell.y * config.cols + cell.x;
+export const indexCell = (config: RulesConfig, i: number): Cell => ({
+  x: i % config.cols,
+  y: Math.floor(i / config.cols),
+});
+export const inBounds = (config: RulesConfig, cell: Cell) =>
+  Number.isInteger(cell.x) &&
+  Number.isInteger(cell.y) &&
+  cell.x >= 0 &&
+  cell.y >= 0 &&
+  cell.x < config.cols &&
+  cell.y < config.rows;
+
+/** Ports a card on a mat actually has right now. Face-down cards have none. */
+export const activePorts = (slot: Slot, config: RulesConfig): ReadonlyArray<Port> => {
+  if (slot.face === "down") return [];
+  const printed = getCard(slot.def).ports;
+  return slot.reversed && config.reversed === "rotate" ? printed.map((p) => OPPOSITE[p]) : printed;
+};
+
+/** Where a card is on a board, if anywhere. */
+export const locate = (board: Board, card: CardId) => {
+  for (const mat of [0, 1] as const) {
+    const index = board.mats[mat].findIndex((s) => s?.id === card);
+    if (index >= 0) {
+      const slot = board.mats[mat][index]!;
+      return { mat, index, cell: indexCell(board.config, index), slot };
+    }
+  }
+  return null;
+};
+
+/** One port's line of sight: the first card it sees and whether they connect. */
+export type Sightline = {
+  readonly from: CardId;
+  readonly port: Port;
+  /** First card in that direction, or null if the line runs off the mat. */
+  readonly hit: CardId | null;
+  /** True when `hit` is face up with a port pointing back. Otherwise `hit` is a blocker. */
+  readonly connected: boolean;
+};
+
+/** Every face-up port's line of sight on one mat. */
+export const sightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> => {
+  const { config } = board;
+  const slots = board.mats[mat];
+  const out: Sightline[] = [];
+  slots.forEach((slot, i) => {
+    if (!slot) return;
+    const { x, y } = indexCell(config, i);
+    for (const port of activePorts(slot, config)) {
+      const [dx, dy] = STEP[port];
+      let cx = x + dx;
+      let cy = y + dy;
+      let hit: Slot | null = null;
+      while (cx >= 0 && cy >= 0 && cx < config.cols && cy < config.rows) {
+        const s = slots[cy * config.cols + cx];
+        if (s) {
+          hit = s;
+          break;
+        }
+        cx += dx;
+        cy += dy;
+      }
+      out.push({
+        from: slot.id,
+        port,
+        hit: hit?.id ?? null,
+        connected: hit !== null && activePorts(hit, config).includes(OPPOSITE[port]),
+      });
+    }
+  });
+  return out;
+};
+
+/** Adjacency between connected cards on one mat. Every face-up card has an entry. */
+export const connections = (board: Board, mat: Seat) => {
+  const adj = new Map<CardId, CardId[]>();
+  for (const slot of board.mats[mat]) if (slot?.face === "up") adj.set(slot.id, []);
+  for (const line of sightlines(board, mat))
+    if (line.connected && line.hit) adj.get(line.from)!.push(line.hit);
+  return adj;
+};
+
+export type Constellation = {
+  /** Card ids in mat order. */
+  readonly cards: ReadonlyArray<CardId>;
+  /** Sum of power pips and sigils plus static modifiers, never below 0. */
+  readonly power: number;
+  /** Contains a spent card, so it cannot be invoked. */
+  readonly spent: boolean;
+};
+
+/** Power added to every constellation on `mat` by face-up statics on both mats. */
+export const staticPower = (board: Board, mat: Seat) => {
+  let n = 0;
+  for (const side of [0, 1] as const)
+    for (const slot of board.mats[side]) {
+      if (slot?.face !== "up") continue;
+      for (const s of getCard(slot.def).statics ?? [])
+        if ((s.side === "own") === (side === mat)) n += s.n;
+    }
+  return n;
+};
+
+/** Connected components of face-up cards on a mat. */
+export const constellations = (board: Board, mat: Seat): ReadonlyArray<Constellation> => {
+  const adj = connections(board, mat);
+  const bySlot = new Map<CardId, Slot>();
+  for (const s of board.mats[mat]) if (s) bySlot.set(s.id, s);
+  const bonus = staticPower(board, mat);
+  const order = new Map(board.mats[mat].map((s, i) => [s?.id, i]));
+  const seen = new Set<CardId>();
+  const out: Constellation[] = [];
+  for (const slot of board.mats[mat]) {
+    if (!slot || slot.face !== "up" || seen.has(slot.id)) continue;
+    const group: CardId[] = [];
+    const stack = [slot.id];
+    seen.add(slot.id);
+    while (stack.length) {
+      const id = stack.pop()!;
+      group.push(id);
+      for (const n of adj.get(id) ?? [])
+        if (!seen.has(n)) {
+          seen.add(n);
+          stack.push(n);
+        }
+    }
+    group.sort((a, b) => order.get(a)! - order.get(b)!);
+    const pips = group.reduce((sum, id) => {
+      const slot = bySlot.get(id)!;
+      return sum + getCard(slot.def).power + slot.sigils;
+    }, 0);
+    out.push({
+      cards: group,
+      power: Math.max(0, pips + bonus),
+      spent: group.some((id) => bySlot.get(id)!.spent),
+    });
+  }
+  return out;
+};
+
+/** Maximum number of cards on a path through a constellation with this power. */
+export const reachOf = (config: RulesConfig, power: number, bonus = 0) =>
+  Math.max(0, (config.pathLength === "jumps" ? power + 1 : power) + bonus);
+
+/** All simple paths starting at `start`, up to `maxCards` cards, start included. */
+export const pathsFrom = (
+  adj: ReadonlyMap<CardId, ReadonlyArray<CardId>>,
+  start: CardId,
+  maxCards: number,
+) => {
+  const out: CardId[][] = [];
+  if (maxCards < 1 || !adj.has(start)) return out;
+  const path = [start];
+  const onPath = new Set(path);
+  const walk = () => {
+    out.push([...path]);
+    if (path.length >= maxCards) return;
+    for (const n of adj.get(path[path.length - 1]!) ?? []) {
+      if (onPath.has(n)) continue;
+      path.push(n);
+      onPath.add(n);
+      walk();
+      path.pop();
+      onPath.delete(n);
+    }
+  };
+  walk();
+  return out;
+};
+
+/** Length in cards of the longest simple path within `maxCards`, starting anywhere in `cards`. */
+export const longestPath = (
+  adj: ReadonlyMap<CardId, ReadonlyArray<CardId>>,
+  cards: ReadonlyArray<CardId>,
+  maxCards: number,
+) => {
+  let best = 0;
+  const onPath = new Set<CardId>();
+  const walk = (id: CardId, len: number) => {
+    if (len > best) best = len;
+    if (best >= maxCards || len >= maxCards) return;
+    for (const n of adj.get(id) ?? []) {
+      if (onPath.has(n)) continue;
+      onPath.add(n);
+      walk(n, len + 1);
+      onPath.delete(n);
+    }
+  };
+  for (const c of cards) {
+    if (best >= Math.min(maxCards, cards.length)) break;
+    onPath.add(c);
+    walk(c, 1);
+    onPath.delete(c);
+  }
+  return best;
+};
+
+/**
+ * Every path the player on `mat` could invoke right now that starts at `start`.
+ * Empty if the card is not face up there or its constellation is spent.
+ */
+export const reachablePaths = (board: BoardWithBonus, mat: Seat, start: CardId) => {
+  const group = constellations(board, mat).find((c) => c.cards.includes(start));
+  if (!group || group.spent) return [];
+  const reach = reachOf(board.config, group.power, board.players[mat].pathBonus);
+  return pathsFrom(connections(board, mat), start, reach);
+};
+
+/** Whether consecutive cards of `path` are connected on `mat` and none repeats. */
+export const isConnectedPath = (board: Board, mat: Seat, path: ReadonlyArray<CardId>) => {
+  if (path.length === 0 || new Set(path).size !== path.length) return false;
+  const adj = connections(board, mat);
+  if (!adj.has(path[0]!)) return false;
+  for (let i = 1; i < path.length; i++)
+    if (!(adj.get(path[i - 1]!) ?? []).includes(path[i]!)) return false;
+  return true;
+};

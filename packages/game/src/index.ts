@@ -1,0 +1,43 @@
+/**
+ * Asterism rules engine. Pure, deterministic, JSON state.
+ *
+ * - `createGame` → `GameState`; `applyAction` → new state + events, or an `ActionError` value.
+ * - `legalActions` enumerates every legal action; `viewFor` / `eventsFor` redact hidden info.
+ * - Geometry helpers work on a `GameState` or a `PlayerView` alike.
+ */
+export * from "./schema.ts";
+export { DEFAULT_RULES, MAT_PRESETS, makeRules } from "./config.ts";
+export { CARDS, CARD_LIST, UNKNOWN_CARD, getCard } from "./cards.ts";
+export { DECK_SIZE, PRESET_DECKS, type PresetDeck, validateDeck } from "./decks.ts";
+export { actingSeat, applyAction, createGame, legalActions } from "./engine.ts";
+export { describeEvent } from "./log.ts";
+export { GLOSSARY, type GlossaryEntry, glossaryFor } from "./glossary.ts";
+export { eventsFor, stateFromView, viewFor } from "./view.ts";
+export { type CardPreview, type EffectPreview, describeEffect, previewInvoke } from "./preview.ts";
+export { goalMet, goalOf, goalProgress } from "./goals.ts";
+export {
+  type Board,
+  type BoardWithBonus,
+  type Constellation,
+  type Sightline,
+  activePorts,
+  cellIndex,
+  connections,
+  constellations,
+  indexCell,
+  isConnectedPath,
+  locate,
+  longestPath,
+  other,
+  pathsFrom,
+  reachOf,
+  reachablePaths,
+  sightlines,
+} from "./geometry.ts";
+export {
+  type Bot,
+  type HeuristicOptions,
+  createHeuristicBot,
+  heuristicBot,
+  randomBot,
+} from "./bots.ts";

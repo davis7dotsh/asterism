@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "bunVersion": "1.4.x",
+  "buildCommand": "bun build src/app.ts --target=bun --outfile=dist/app.js && mkdir -p public && echo ok > public/index.txt",
+  "functions": {
+    "api/ws.ts": { "maxDuration": 300, "includeFiles": "dist/**" }
+  }
+}

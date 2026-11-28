@@ -1,0 +1,138 @@
+import type { CardDef } from "./schema.ts";
+
+/** One keyword and its one-sentence definition, as the rules engine plays it (v0 defaults). */
+export type GlossaryEntry = { readonly term: string; readonly text: string };
+
+const entry = (term: string, text: string, match: RegExp) => ({ term, text, match });
+
+/** `match` finds the term in card text, so the inspector can show only what a card uses. */
+const ENTRIES = [
+  entry(
+    "Constellation",
+    "A group of your face-up cards joined by facing ports with nothing between them; “this constellation” is the one this card is in, this card included.",
+    /constellation/i,
+  ),
+  entry(
+    "Power",
+    "A constellation's power is its cards' stars plus their sigils and any modifiers, never below 0, and a path through it may make that many jumps (power 2 reaches 3 cards).",
+    /power/i,
+  ),
+  entry(
+    "Invoke",
+    "Once per turn per constellation, trace a path through its connected cards from any start to any end, no card twice, and each card on the path resolves in order.",
+    /invoke/i,
+  ),
+  entry(
+    "Path",
+    "The cards you traced when invoking, counted start to end; a path of 3 is three cards.",
+    /\bpath\b/i,
+  ),
+  entry(
+    "2nd+ on the path",
+    "That part only happens when this card is 2nd or later on the invoked path (3rd+ likewise), so never when the card starts a path or acts alone.",
+    /\d(nd|rd|th)\+ on the path/i,
+  ),
+  entry(
+    "Ends a path of N+",
+    "That part only happens when this card is the last card of an invoked path of at least N cards.",
+    /ends a path of/i,
+  ),
+  entry(
+    "Spent",
+    "Invoking spends every card in that constellation until your next turn, and a constellation holding any spent card cannot be invoked.",
+    /spent/i,
+  ),
+  entry(
+    "Reveal",
+    "Happens once when you flip this card from face down to face up, by your play or an effect, on top of its normal effect (which still needs an invoke); playing it face up does not reveal it.",
+    /reveal:/i,
+  ),
+  entry(
+    "Face down",
+    "A face-down card has no ports, power or effect and only blocks sight lines; its owner alone may look at it, and a card that says neither face-up nor face-down can pick either.",
+    /face[ -](down|up)/i,
+  ),
+  entry(
+    "Flip",
+    "Turn a card face up or face down; effects flip cards face up upright, flipping with your play lets you choose, and only your own cards can be flipped face up.",
+    /\bflip/i,
+  ),
+  entry(
+    "Reversed",
+    "Turned 180°: its ports point the opposite way and it uses its reversed effect if it has one; you choose when you play or flip it, and “reverse” or “turn upright” switches a face-up card.",
+    /revers|upright/i,
+  ),
+  entry(
+    "Your cards, enemy cards",
+    "Your cards are the cards on your mat and enemy cards are the cards on your opponent's mat; “any card” means either.",
+    /\b(your|enemy|any) [\w-]*\s?cards?\b|one of yours/i,
+  ),
+  entry(
+    "Choices",
+    "Every choice is optional, so you may skip any target (“two” means up to two), and effects only offer cards they can actually affect.",
+    /\b(one|two|three|another|any|an?) [\w-]*\s?(enemy )?cards?\b/i,
+  ),
+  entry(
+    "Move",
+    "Put a card in an empty cell of the mat it is already on; cards never change mats.",
+    /\bmove/i,
+  ),
+  entry("Swap", "Two cards on the same mat, face up or face down, trade cells.", /\bswap/i),
+  entry(
+    "Search",
+    "Look through your deck for a card that matches, put it into your hand, then shuffle your deck.",
+    /\bsearch/i,
+  ),
+  entry(
+    "Tag",
+    "Words such as Moon or Dream printed on a card, which do nothing alone: a Moon card is any card tagged Moon.",
+    /\b(moon|dream|flame|water|bone|salt|key|bell|mirror|ash|thorn|eye|crown|serpent) cards?\b/i,
+  ),
+  entry(
+    "Play more",
+    "You may play that many more cards from your hand this turn (each can be spent on a flip instead).",
+    /play (one|two|three) more/i,
+  ),
+  entry(
+    "Longer path",
+    "The next constellation you invoke this turn may include that many more cards on its path.",
+    /longer/i,
+  ),
+  entry(
+    "Void",
+    "Each player's public pile of lost cards: destroyed, discarded and replaced cards all go to their owner's void.",
+    /\bvoid\b/i,
+  ),
+  entry("Destroy", "Put a card from a mat into its owner's void.", /destroy/i),
+  entry("Discard", "Your opponent puts a random card from their hand into their void.", /discard/i),
+  entry("Return", "Put a card from a mat back into its owner's hand.", /\breturn/i),
+  entry(
+    "Ward",
+    "A ward stops the next enemy effect that would touch that card and then breaks; a card holds one ward at most.",
+    /\bward/i,
+  ),
+  entry(
+    "Sigil",
+    "A counter that adds 1 power to its card's constellation; only face-up cards take sigils, at most 3 each, and they count only while the card is face up.",
+    /sigil/i,
+  ),
+  entry(
+    "Great Work",
+    "Your win condition, shown to both players from the start and checked after every action; if both are met at once, the player whose turn it is wins.",
+    /^win if/i,
+  ),
+] as const;
+
+/** Every keyword used on cards and in the rules, with a one-sentence definition. */
+export const GLOSSARY: ReadonlyArray<GlossaryEntry> = ENTRIES.map(({ term, text }) => ({
+  term,
+  text,
+}));
+
+/** The glossary entries a card's text (and reversed text) uses, in glossary order. */
+export const glossaryFor = (card: CardDef): ReadonlyArray<GlossaryEntry> => {
+  const text = `${card.text} ${card.reversedText ?? ""}`;
+  return ENTRIES.filter(
+    (e) => e.match.test(text) || (e.term === "Reversed" && card.reversedText !== undefined),
+  ).map(({ term, text }) => ({ term, text }));
+};
