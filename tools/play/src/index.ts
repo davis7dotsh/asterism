@@ -87,7 +87,7 @@ Act
   do '<action json>'                     e.g. do '{"type":"endTurn"}'
   play <card> <cell> [upright|reversed|down] [--enemy]
                                          card = hand position (1..), name, or id:<id>;
-                                         --enemy plays onto the opponent's mat (hex play rule)
+                                         --enemy plays face down onto the opponent's mat (Cairn, or the hex play rule)
   flip <cell|id:ID> [--reversed]         flip your face-down card face up (your mat first)
   invoke <cell> <cell> ...               invoke a path on your mat, start first (e.g. invoke a1 b1 c1)
   pick <cell|id:ID> [--enemy]            answer a prompt; a cell means your mat first, then the

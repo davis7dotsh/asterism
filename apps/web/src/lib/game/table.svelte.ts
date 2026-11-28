@@ -796,7 +796,9 @@ export class Table {
     const m = this.mode;
     if (m.t === "play" && m.card === card) return (this.mode = { t: "idle" });
     if (!this.playable.has(card)) return;
-    const keep = m.t === "play" ? m.placement : "upright";
+    // With a play onto their mat waiting (Cairn), a card comes up face down, so their mat lights at once.
+    const wedge = this.seat !== null && (this.shown?.players[this.seat].hexPlays ?? 0) > 0;
+    const keep = m.t === "play" ? m.placement : wedge ? "down" : "upright";
     const placement = this.#placementFor(card, keep);
     this.mode = { t: "play", card, placement };
   }

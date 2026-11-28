@@ -1,8 +1,10 @@
 import { getCard } from "./cards.ts";
 import {
   type BoardWithBonus,
+  cellIndex,
   connections,
   constellations,
+  cornerCells,
   longestPath,
   other,
   reachOf,
@@ -35,6 +37,25 @@ export const potentialPath = (board: GoalBoard, seat: Seat) => {
     best = Math.max(best, longestPath(adj, c.cards, reach));
   }
   return best;
+};
+
+/**
+ * Corners of `seat`'s mat held by one constellation: the most corners any one holds, and the most
+ * held by one of at least `size` cards.
+ */
+export const cornersHeld = (board: GoalBoard, seat: Seat, size: number) => {
+  const ids = cornerCells(board.config).flatMap((c) => {
+    const s = board.mats[seat][cellIndex(board.config, c)];
+    return s?.face === "up" ? [s.id] : [];
+  });
+  let any = 0;
+  let big = 0;
+  for (const c of constellations(board, seat)) {
+    const n = c.cards.filter((id) => ids.includes(id)).length;
+    any = Math.max(any, n);
+    if (c.cards.length >= size) big = Math.max(big, n);
+  }
+  return { any, big };
 };
 
 /** Current measure toward `seat`'s Great Work. */
@@ -73,6 +94,11 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
           0,
           ...constellations(board, seat).map((c) => spanOf(board, seat, c.cards).columns),
         );
+      case "corners": {
+        // Like the path goal: all corners read full only when that constellation is big enough.
+        const { any, big } = cornersHeld(board, seat, goal.size);
+        return big >= goal.n ? big : Math.min(any, goal.n - 1);
+      }
     }
   })();
   return { current, target: goal.n };

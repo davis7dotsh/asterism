@@ -190,6 +190,7 @@
         <span class={["count", { zero: me.flips === 0 }]}><b>{me.flips}</b>{plural(me.flips, "flip")}</span>
       {/if}
       {#if me.pathBonus > 0}<span class="count"><b>+{me.pathBonus}</b>path</span>{/if}
+      {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto their mat</span>{/if}
     {:else if seat === null}
       <button type="button" class="ui-btn" onclick={() => table.switchSide()}>Watch from {table.seatName(table.opponent())}'s side</button>
     {/if}

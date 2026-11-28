@@ -200,7 +200,7 @@ export const renderState = (s: Rendered, logLines = 12) => {
     const p = v.players[seat];
     out.push("");
     out.push(
-      `${P(seat)} mat${seat === me && s.role !== "spectator" ? " (yours)" : ""} · hand ${p.handCount} · deck ${p.deckCount} · void ${p.void.length} · plays ${p.plays}${v.config.flipCost === "free" ? ` · flips ${p.flips}` : ""}${p.pathBonus ? ` · path +${p.pathBonus}` : ""}`,
+      `${P(seat)} mat${seat === me && s.role !== "spectator" ? " (yours)" : ""} · hand ${p.handCount} · deck ${p.deckCount} · void ${p.void.length} · plays ${p.plays}${p.hexPlays ? ` · enemy-mat plays ${p.hexPlays}` : ""}${v.config.flipCost === "free" ? ` · flips ${p.flips}` : ""}${p.pathBonus ? ` · path +${p.pathBonus}` : ""}`,
     );
     out.push(progressLine(v, seat));
     out.push(renderMat(v, seat));

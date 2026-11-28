@@ -17,8 +17,9 @@ const KEYWORD: Record<CardEffect["op"], RegExp> = {
   draw: /draw/i,
   search: /search/i,
   extraPlay: /play (one|two) more|play another/i,
+  hexPlay: /on the enemy mat/i,
   extendPath: /longer/i,
-  move: /move/i,
+  move: /move|slide/i,
   swap: /swap/i,
   rotate: /reverse/i,
   flip: /flip/i,
@@ -59,12 +60,14 @@ describe("card pool", () => {
         if (e.when?.if === "endsPath") expect(c.text, c.id).toContain(`${e.when.n}+`);
         if (e.when?.if === "pathPosition")
           expect(c.text, c.id).toContain(`${e.when.n}${e.when.n === 2 ? "nd" : "rd"}+ on the path`);
+        if (e.when?.if === "leap") expect(c.text, c.id).toContain(`Leap ${e.when.n}+`);
         if (e.op === "search" && e.tag)
           expect(c.text.toLowerCase(), c.id).toContain(`${e.tag} card`);
         if ("target" in e && e.target.pick === "one" && e.target.side === "enemy")
           expect(c.text + (c.reversedText ?? ""), c.id).toMatch(/enemy/);
       }
-      if (c.statics?.length) expect(c.text, c.id).toMatch(/power/);
+      for (const st of c.statics ?? [])
+        expect(c.text, c.id).toMatch(st.type === "power" ? /power/ : /pass through/);
     }
   });
 
@@ -100,7 +103,7 @@ describe("card pool", () => {
     const majors = CARD_LIST.filter((c) => c.type === "major");
     expect(lesser.length).toBeGreaterThanOrEqual(34);
     expect(majors.length).toBeGreaterThanOrEqual(9);
-    expect(CARD_LIST.filter((c) => c.type === "greatWork")).toHaveLength(7);
+    expect(CARD_LIST.filter((c) => c.type === "greatWork")).toHaveLength(8);
     // Same-name lesser cards share art; majors and Great Works each have their own.
     const byName = new Map<string, Set<string>>();
     for (const c of lesser) byName.set(c.name, (byName.get(c.name) ?? new Set()).add(c.artId));
@@ -135,6 +138,11 @@ const JARGON: ReadonlyArray<[RegExp, string]> = [
   [/discard/i, "Discard"],
   [/play (one|two) more/i, "Play more"],
   [/\b(moon|dream|bone) card/i, "Tag"],
+  [/\bleap/i, "Leap N+"],
+  [/this (row|column)/i, "This row, this column"],
+  [/\b(edge|corners?)\b/i, "Edge, corner"],
+  [/\bslide/i, "Slide"],
+  [/on the enemy mat/i, "Enemy mat play"],
 ];
 
 describe("glossary", () => {

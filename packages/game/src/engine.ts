@@ -5,12 +5,15 @@ import {
   cellIndex,
   connections,
   constellations,
+  gapBetween,
   inBounds,
+  inZone,
   indexCell,
   isConnectedPath,
   other,
   pathsFrom,
   reachOf,
+  slideCells,
   spanOf,
 } from "./geometry.ts";
 import { goalMet } from "./goals.ts";
@@ -132,6 +135,7 @@ export const createGame = (
       hand: [],
       void: [],
       plays: 0,
+      hexPlays: 0,
       flips: 0,
       pathBonus: 0,
       longestPath: 0,
@@ -179,6 +183,7 @@ const startTurn = (ctx: Ctx, seat: Seat, draw: boolean) => {
   for (const slot of d.mats[seat]) if (slot) slot.spent = false;
   const p = d.players[seat];
   p.plays = 1;
+  p.hexPlays = 0;
   p.flips = d.config.flipCost === "free" ? 1 : 0;
   p.pathBonus = 0;
   ev.push({ type: "turnStarted", seat, turn: d.turn });
@@ -227,6 +232,7 @@ const conditionHolds = (frame: Frame, effect: CardEffect) => {
   if (!when) return true;
   if (frame.index < 0) return false;
   if (when.if === "pathPosition") return frame.index + 1 >= when.n;
+  if (when.if === "leap") return frame.index > 0 && frame.gap >= when.n;
   return frame.index === frame.pathLength - 1 && frame.pathLength >= when.n;
 };
 
@@ -238,11 +244,21 @@ const room = (config: RulesConfig, slot: Slot) =>
 const matsFor = (seat: Seat, side: "own" | "enemy" | "any"): ReadonlyArray<Seat> =>
   side === "own" ? [seat] : side === "enemy" ? [other(seat)] : [seat, other(seat)];
 
+/** Where a move may put the card at `index` on `mat`. */
+const moveCells = (
+  d: Draft,
+  effect: Extract<CardEffect, { op: "move" }>,
+  mat: Seat,
+  index: number,
+) => (effect.slide ? slideCells(d, mat, index) : emptyCells(d, mat));
+
 /** Whether `op` can do anything to this card. */
 const affects = (d: Draft, seat: Seat, effect: CardEffect, mat: Seat, slot: DSlot) => {
   switch (effect.op) {
     case "move":
-      return d.mats[mat].some((s) => s === null);
+      return effect.slide
+        ? moveCells(d, effect, mat, d.mats[mat].indexOf(slot)).length > 0
+        : d.mats[mat].some((s) => s === null);
     case "rotate":
       return slot.face === "up";
     case "flip":
@@ -264,14 +280,22 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
     return found && affects(d, seat, effect, found.mat, found.slot) ? [found.slot.id] : [];
   }
   const out: CardId[] = [];
+  const src = findSlot(d, frame.source);
+  const at = src ? indexCell(d.config, src.index) : null;
   for (const mat of matsFor(seat, target.side)) {
     const scope =
       target.pick === "all" && target.scope === "constellation"
         ? new Set(mat === seat ? (groupOf(d, mat, frame.source)?.cards ?? []) : [])
         : null;
-    for (const slot of d.mats[mat]) {
+    const line = target.pick === "all" && (target.scope === "row" || target.scope === "column");
+    for (const [i, slot] of d.mats[mat].entries()) {
       if (!slot) continue;
+      // Cards you planted on the enemy mat stay yours: never "enemy cards" to you.
+      if (mat !== seat && slot.owner === seat) continue;
       if (scope && !scope.has(slot.id)) continue;
+      const cell = indexCell(d.config, i);
+      if (line && (!at || (target.scope === "row" ? cell.y !== at.y : cell.x !== at.x))) continue;
+      if (target.zone && !inZone(d.config, cell, target.zone)) continue;
       if (target.face && slot.face !== target.face) continue;
       if (target.lesser && getCard(slot.def).type !== "lesser") continue;
       if (target.pick === "one") {
@@ -332,6 +356,7 @@ const reveal = (ctx: Ctx, card: CardId, front: boolean) => {
     index: -1,
     pathLength: 0,
     boost: 0,
+    gap: 0,
   }));
   if (!d.pending)
     d.pending = { seat: found.slot.owner, queue: [], current: null, picked: null, prompt: null };
@@ -444,6 +469,12 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
       const n = amountOf(d, frame, effect.n, seat);
       d.players[seat].plays += n;
       ev.push({ type: "extraPlay", seat, n });
+      return emitEffect(ctx, seat, frame, [], n, at);
+    }
+    case "hexPlay": {
+      const n = amountOf(d, frame, effect.n, seat);
+      d.players[seat].hexPlays += n;
+      ev.push({ type: "extraPlay", seat, n, enemy: true });
       return emitEffect(ctx, seat, frame, [], n, at);
     }
     case "extendPath": {
@@ -625,7 +656,7 @@ const answer = (ctx: Ctx, seat: Seat, action: Action) => {
       kind: effect.kind,
       card: action.card,
       mat: found.mat,
-      options: emptyCells(d, found.mat),
+      options: moveCells(d, effect, found.mat, found.index),
     };
     return;
   }
@@ -654,11 +685,13 @@ const play = (ctx: Ctx, seat: Seat, action: Extract<Action, { type: "play" }>) =
   const { d, ev } = ctx;
   const p = d.players[seat];
   const mat = action.mat ?? seat;
-  if (p.plays <= 0) return fail("NoPlaysLeft", "No plays left this turn");
+  // A play onto the enemy mat spends an effect-granted hex play first, else a normal play.
+  const hex = mat !== seat && p.hexPlays > 0;
+  if (!hex && p.plays <= 0) return fail("NoPlaysLeft", "No plays left this turn");
   if (!p.hand.includes(action.card)) return fail("NotInHand", "That card is not in your hand");
   if (!inBounds(d.config, action.cell)) return fail("BadCell", "That cell is off the mat");
-  if (mat !== seat && !(d.config.hexPlay && action.placement === "down"))
-    return fail("BadCell", "You can only play face down onto the enemy mat when hex play is on");
+  if (mat !== seat && !((hex || d.config.hexPlay) && action.placement === "down"))
+    return fail("BadCell", "You can only play face down onto the enemy mat");
   const i = cellIndex(d.config, action.cell);
   const occupant = d.mats[mat][i];
   if (occupant) {
@@ -677,7 +710,8 @@ const play = (ctx: Ctx, seat: Seat, action: Extract<Action, { type: "play" }>) =
     });
   }
   p.hand = p.hand.filter((c) => c !== action.card);
-  p.plays -= 1;
+  if (hex) p.hexPlays -= 1;
+  else p.plays -= 1;
   d.mats[mat][i] = {
     id: action.card,
     def: d.cards[action.card]!.def,
@@ -750,6 +784,8 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
     power: group.power,
   });
   const len = path.length;
+  const cells = path.map((id) => indexCell(d.config, findSlot(d, id)!.index));
+  const gapAt = (i: number) => (i > 0 ? gapBetween(d, seat, cells[i - 1]!, cells[i]!) : 0);
   const resolving =
     d.config.resolution === "path"
       ? path.map((id, index) => ({ id, index, boost: 0 }))
@@ -761,6 +797,7 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
       index,
       pathLength: len,
       boost,
+      gap: gapAt(index),
     })),
   );
   d.pending = { seat, queue, current: null, picked: null, prompt: null };
@@ -771,6 +808,7 @@ const endTurn = (ctx: Ctx, seat: Seat) => {
   const { d, ev } = ctx;
   const p = d.players[seat];
   p.plays = 0;
+  p.hexPlays = 0;
   p.flips = 0;
   p.pathBonus = 0;
   ev.push({ type: "turnEnded", seat });
@@ -867,6 +905,12 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
   const { config } = state;
   const player = state.players[seat];
   const out: Action[] = [];
+  const hexCells = (card: CardId) =>
+    state.mats[other(seat)].flatMap((s, i): Action[] =>
+      s
+        ? []
+        : [{ type: "play", card, cell: indexCell(config, i), placement: "down", mat: other(seat) }],
+    );
   if (player.plays > 0) {
     const mine = state.mats[seat];
     const free = mine.flatMap((s, i) => (s ? [] : [indexCell(config, i)]));
@@ -878,19 +922,9 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
       for (const cell of cells)
         for (const placement of ["upright", "reversed", "down"] as const)
           out.push({ type: "play", card, cell, placement });
-      if (config.hexPlay)
-        state.mats[other(seat)].forEach((s, i) => {
-          if (!s)
-            out.push({
-              type: "play",
-              card,
-              cell: indexCell(config, i),
-              placement: "down",
-              mat: other(seat),
-            });
-        });
+      if (config.hexPlay || player.hexPlays > 0) out.push(...hexCells(card));
     }
-  }
+  } else if (player.hexPlays > 0) for (const card of player.hand) out.push(...hexCells(card));
   const canFlip = config.flipCost === "free" ? player.flips > 0 : player.plays > 0;
   if (canFlip)
     for (const slot of state.mats[seat])

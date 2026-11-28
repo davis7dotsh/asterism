@@ -43,6 +43,36 @@ const ENTRIES = [
     /ends a path of/i,
   ),
   entry(
+    "Leap N+",
+    "That part only happens when the step of the path onto this card crossed at least N empty cells, so never for the first card of a path or a reveal.",
+    /\bleap/i,
+  ),
+  entry(
+    "This row, this column",
+    "The row or column this card sits in; on the enemy mat it means the row or column at the same place on theirs.",
+    /this (row|column)/i,
+  ),
+  entry(
+    "Edge, corner",
+    "An edge card sits on the outer border of its mat, and a corner card in one of its four corner cells (corners are edges too).",
+    /\b(edge|corners?)\b/i,
+  ),
+  entry(
+    "Slide",
+    "Move a card in a straight line along its row or column as far as it goes, stopping at the last empty cell before a card or the edge of the mat.",
+    /\bslide/i,
+  ),
+  entry(
+    "Enemy mat play",
+    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their sight lines but stays yours: never an enemy card to you, and destroyed it goes to your void.",
+    /on the enemy mat/i,
+  ),
+  entry(
+    "Links through",
+    "While this card is face up, your sight lines pass over your own face-down cards as if those cells were empty.",
+    /pass through/i,
+  ),
+  entry(
     "Spent",
     "Invoking spends every card in that constellation until your next turn, and a constellation holding any spent card cannot be invoked.",
     /spent/i,

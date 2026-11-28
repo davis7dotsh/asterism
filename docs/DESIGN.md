@@ -48,8 +48,8 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 ## Card and effect design rules
 
 - Lesser effect text ≤ 60 characters. Major ≤ 140. Great Work ≤ 120. Enforced by a test over the card pool.
-- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …" or "Ends a path of N+: …". "Your cards" / "enemy cards" mean the cards on your / your opponent's mat; a card that names neither face can target either. Great Work text is generated from its goal, so the numbers cannot drift.
-- Effects are built from a small set of typed primitives, so the UI can colour code and preview them: draw, search by tag, move, swap, rotate, flip, destroy, return to hand, ward, extra play, extend path, discard, mark. At most one counter type exists in the whole game.
+- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …", "Ends a path of N+: …" or "Leap N+: …". "Your cards" / "enemy cards" mean the cards on your / your opponent's mat; a card that names neither face can target either. Great Work text is generated from its goal, so the numbers cannot drift.
+- Effects are built from a small set of typed primitives, so the UI can colour code and preview them: draw, search by tag, move (or slide), swap, rotate, flip, destroy, return to hand, ward, extra play, play onto the enemy mat, extend path, discard, mark. At most one counter type exists in the whole game.
 - Each effect has a `kind` for colour coding: `gain` (draw, search, extra play), `shape` (move, swap, rotate, flip own), `harm` (destroy, discard, disrupt opponent), `guard` (ward, protect), `mark` (counters).
 - Suits (4, invented, not tarot): Ember, Tide, Root, Veil. A name's suit variants share the base effect and differ in ports, power, or a small twist.
 - Great Works should pull decks in different directions (one wide constellation, one long path, many small constellations, tag concentration, attrition, ...), be achievable in roughly 10–16 turns per player against a reasonable opponent, and be disruptable.
@@ -72,3 +72,20 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 - Every prompt can be skipped, so every number of targets on a card means "up to".
 - Seat 0 starts and does not draw on turn 1. 30 turns per player without a winner is a draw.
 - Full card list, Great Works, preset decks and every `RulesConfig` option: `packages/game/README.md` and `packages/game/src`.
+
+## The 8×4 pass (2026-11-28)
+
+The mat grew from 5×3 to 8×4 and was unused: 8 of 32 cells filled, links between touching cards, wins from turn 4. This pass made position matter.
+
+- Targets: Grand Orrery 10 cards, Choir of Lamps 6 constellations of 2+, Moonwell 9 Moon cards, Unmaking 14 in the opposing void, Pilgrim's Road a path of 8, Sealed Vault 13 sigils, Unbroken Horizon 6 columns, Four Winds all 4 corners in one constellation of 8+.
+- New primitives, each a small piece of the DSL:
+  - Row and column scope: "each … in this row / column", the line through the card; on the enemy mat the same row or column.
+  - Leap N+: the step of the path onto this card crossed N+ empty cells.
+  - Play onto the enemy mat: an effect-granted extra play, face down into an empty cell of their mat. The card stays yours (your void if destroyed) and is never an enemy card to you. It is the wedge that cuts a long link.
+  - Slide: a move to the far end of the card's row or column (the last empty cell in each direction).
+  - Edge and corner: a target filter on the mat's border cells and its four corners.
+  - Links through: The Buried Road's static, your sight lines skip your own face-down cards.
+  - Corner goal (The Four Winds): progress is the most corners one constellation holds, shown full only when that constellation is big enough.
+- Card changes: Shroud (root) 3rd+; The Salt Saint wards one card; Threshold (veil) power 1; Undertow (tide) NS with a draw; Wick (tide) shorter text; The Ninefold Gate gated on 2nd+; The Thousand Eyes 3rd+; Tidecall (veil) reversed returns an enemy card (2nd+); Dowsing Rod (tide) ES; Lodestone +3.
+- The heuristic bot breaks ties with its seed (it used to open at a1 every game), values row, column, zone and leap effects by where the card sits, and holds an unused enemy-mat play as worth more while the opponent has a link to cut.
+

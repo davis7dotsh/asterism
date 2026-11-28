@@ -7,6 +7,7 @@ import type {
   Side,
   Tag,
   Target,
+  Zone,
 } from "./schema.ts";
 
 /** Effect constructors. They fill in `kind` so it can never disagree with the op. */
@@ -24,12 +25,18 @@ const shapeKind = (side: Side): EffectKind => (side === "enemy" ? "harm" : "shap
 export const self: Target = { pick: "self" };
 export const one = (
   side: Side,
-  filter: { face?: "up" | "down"; tag?: Tag; excludeSelf?: boolean; lesser?: boolean } = {},
+  filter: {
+    face?: "up" | "down";
+    tag?: Tag;
+    excludeSelf?: boolean;
+    lesser?: boolean;
+    zone?: Zone;
+  } = {},
 ): Target => ({ pick: "one", side, ...filter });
 export const all = (
   side: Side,
-  scope: "constellation" | "mat",
-  filter: { face?: "up" | "down"; lesser?: boolean } = {},
+  scope: "constellation" | "mat" | "row" | "column",
+  filter: { face?: "up" | "down"; lesser?: boolean; zone?: Zone } = {},
 ): Target => ({ pick: "all", side, scope, ...filter });
 
 export const before = { per: "before" } as const;
@@ -38,14 +45,25 @@ export const perColumn = { per: "columnsSpanned" } as const;
 export const perRow = { per: "rowsSpanned" } as const;
 export const pathPosition = (n: number): Condition => ({ if: "pathPosition", n });
 export const endsPath = (n: number): Condition => ({ if: "endsPath", n });
+export const leap = (n: number): Condition => ({ if: "leap", n });
 
 export const fx = {
   draw: (n: Amount, o?: Opts) => withWhen({ op: "draw", n, kind: "gain" }, o),
   search: (tag: Tag | null, o?: Opts) => withWhen({ op: "search", tag, kind: "gain" }, o),
   extraPlay: (n: number, o?: Opts) => withWhen({ op: "extraPlay", n, kind: "gain" }, o),
+  hexPlay: (n: number, o?: Opts) => withWhen({ op: "hexPlay", n, kind: "gain" }, o),
   extendPath: (n: number, o?: Opts) => withWhen({ op: "extendPath", n, kind: "gain" }, o),
-  move: (target: Target, o?: Opts) =>
-    withWhen({ op: "move", target, kind: shapeKind(sideOf(target)) }, o),
+  /** `slide`: only to the far end of its row or column. */
+  move: (target: Target, o?: Opts & { readonly slide?: boolean }) =>
+    withWhen(
+      {
+        op: "move",
+        target,
+        ...(o?.slide ? { slide: true } : {}),
+        kind: shapeKind(sideOf(target)),
+      },
+      o,
+    ),
   swap: (side: Side, o?: Opts) => withWhen({ op: "swap", side, kind: shapeKind(side) }, o),
   rotate: (target: Target, o?: Opts) =>
     withWhen({ op: "rotate", target, kind: shapeKind(sideOf(target)) }, o),

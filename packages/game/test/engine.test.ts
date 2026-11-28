@@ -141,7 +141,7 @@ describe("effects", () => {
     ).state;
     // first card's extra play is gated (1st on path); second's resolves.
     expect(s.players[0].plays).toBe(2);
-    expect(s.players[0].pathBonus).toBe(2);
+    expect(s.players[0].pathBonus).toBe(3);
   });
 
   test("path bonus is consumed by the next invoke and extends its reach", () => {
@@ -152,10 +152,10 @@ describe("effects", () => {
         { x: 1, y: 0, def: "threshold.ember" },
       ],
     });
-    // Two disconnected 0-power cards: reach 1. After lodestone: reach 3.
+    // Two disconnected 0-power cards: reach 1. After lodestone: reach 4.
     const s = run(state, 0, { type: "invoke", path: [ids[0]!] }).state;
     expect(invokes(s).every((a) => a.type === "invoke" && a.path.length === 1)).toBe(true);
-    expect(s.players[0].pathBonus).toBe(2);
+    expect(s.players[0].pathBonus).toBe(3);
   });
 
   test("move own card: pick card then empty cell", () => {
@@ -301,21 +301,22 @@ describe("effects", () => {
   });
 
   test("bounce returns to the owner's hand", () => {
-    // tidecall.veil reversed: ports NW → SE, effect: return one of your other cards.
+    // tidecall.veil reversed: ports NW → SE, 2nd+ on the path: return an enemy card.
     const { state, ids } = setup({
       0: [
         { x: 0, y: 0, def: "tidecall.veil", reversed: true },
-        { x: 3, y: 2, def: "wick.ember" },
+        { x: 3, y: 0, def: "wick.ember" },
       ],
+      1: [{ x: 2, y: 2, def: "wick.ember" }],
     });
-    const [tide, wick] = ids;
-    const s1 = run(state, 0, { type: "invoke", path: [tide!] });
+    const [tide, wick, foe] = ids;
+    const s1 = run(state, 0, { type: "invoke", path: [wick!, tide!] });
     expect(
       s1.state.pending?.prompt?.type === "chooseCard" && s1.state.pending.prompt.options,
-    ).toEqual([wick]);
-    const s = run(s1.state, 0, { type: "pickCard", card: wick! }).state;
-    expect(s.players[0].hand).toEqual([wick]);
-    expect(s.mats[0].filter(Boolean)).toHaveLength(1);
+    ).toEqual([foe]);
+    const s = run(s1.state, 0, { type: "pickCard", card: foe! }).state;
+    expect(s.players[1].hand).toEqual([foe]);
+    expect(s.mats[1].filter(Boolean)).toHaveLength(0);
   });
 
   test("mark: per card before on the path, and every card in the constellation", () => {
@@ -483,8 +484,8 @@ describe("rules options", () => {
       type: "invoke",
       path: [ids[0]!, ids[1]!, ids[2]!],
     });
-    // Only the end card resolves: extend 2 + floor(2 other cards / 2) = 3. The wicks never draw.
-    expect(s.players[0].pathBonus).toBe(3);
+    // Only the end card resolves: extend 3 + floor(2 other cards / 2) = 4. The wicks never draw.
+    expect(s.players[0].pathBonus).toBe(4);
     expect(s.players[0].hand).toHaveLength(0);
     expect(events.filter((e) => e.type === "effect")).toHaveLength(1);
   });
@@ -601,5 +602,196 @@ describe("span", () => {
     };
     // Two far-apart cards in one row span 2 columns, however wide the gap between them.
     expect(goalProgress(horizon, 0)).toEqual({ current: 2, target: 6 });
+  });
+});
+
+describe("8×4 primitives", () => {
+  const pick = (card: string) => ({ type: "pickCard", card }) as const;
+
+  test("row and column scope: your row on your mat, the same column index on theirs", () => {
+    const { state, ids } = setup({
+      0: [
+        { x: 0, y: 1, def: "saltline.root" },
+        { x: 3, y: 1, def: "wick.ember" },
+        { x: 3, y: 0, def: "wick.ember" },
+      ],
+      1: [
+        { x: 0, y: 0, def: "wick.ember" },
+        { x: 0, y: 2, def: "wick.ember" },
+        { x: 1, y: 0, def: "wick.ember" },
+      ],
+    });
+    const s = run(state, 0, { type: "invoke", path: [ids[0]!, ids[1]!] }).state;
+    expect([0, 1, 2].map((i) => slotOf(s, 0, ids[i]!)?.ward)).toEqual([true, true, false]);
+    // The Long Watch at column 0 destroys face-down enemy cards in column 0 only.
+    const watch = setup({
+      0: [
+        { x: 0, y: 0, def: "dowsing-rod.root" },
+        { x: 0, y: 1, def: "dowsing-rod.root" },
+        { x: 0, y: 2, def: "long-watch" },
+      ],
+      1: [
+        { x: 0, y: 0, def: "wick.ember", face: "down" },
+        { x: 0, y: 2, def: "wick.ember", face: "down" },
+        { x: 1, y: 0, def: "wick.ember", face: "down" },
+      ],
+    });
+    const w = run(watch.state, 0, {
+      type: "invoke",
+      path: [watch.ids[0]!, watch.ids[1]!, watch.ids[2]!],
+    });
+    expect(w.state.mats[1].filter(Boolean).map((x) => x!.id)).toEqual([watch.ids[5]]);
+    expect(w.state.players[1].void).toHaveLength(2);
+  });
+
+  test("leap: counts empty cells crossed by the step onto the card", () => {
+    const at = (x: number) =>
+      setup({
+        0: [
+          { x: 0, y: 0, def: "wick.ember" },
+          { x, y: 0, def: "far-lantern.veil" },
+        ],
+      });
+    const far = at(3);
+    const s = run(far.state, 0, { type: "invoke", path: [far.ids[0]!, far.ids[1]!] }).state;
+    expect(s.players[0].plays).toBe(2);
+    const near = at(2);
+    const n = run(near.state, 0, { type: "invoke", path: [near.ids[0]!, near.ids[1]!] }).state;
+    expect(n.players[0].plays).toBe(1);
+    // Starting the path on it is never a leap.
+    const alone = run(far.state, 0, { type: "invoke", path: [far.ids[1]!] }).state;
+    expect(alone.players[0].plays).toBe(1);
+  });
+
+  test("cairn grants one face-down play onto the enemy mat; the card stays yours", () => {
+    const { state, ids, hand } = setup(
+      {
+        0: [
+          { x: 0, y: 0, def: "cairn.root" },
+          { x: 0, y: 2, def: "dowsing-rod.root" },
+        ],
+        1: [
+          { x: 0, y: 0, def: "wick.ember" },
+          { x: 4, y: 0, def: "wick.ember" },
+        ],
+      },
+      { hand: ["wick.ember", "nettle.root"] },
+    );
+    const s = run(state, 0, { type: "invoke", path: [ids[1]!, ids[0]!] }).state;
+    expect(s.players[0].hexPlays).toBe(1);
+    const enemyPlays = legalActions(s, 0).filter((a) => a.type === "play" && a.mat === 1);
+    expect(enemyPlays.every((a) => a.type === "play" && a.placement === "down")).toBe(true);
+    expect(enemyPlays.length).toBe(2 * 13);
+    const after = run(s, 0, {
+      type: "play",
+      card: hand[0]!,
+      cell: { x: 2, y: 0 },
+      placement: "down",
+      mat: 1,
+    }).state;
+    expect(constellations(after, 1)).toHaveLength(2);
+    expect(after.players[0]).toMatchObject({ hexPlays: 0, plays: 1 });
+    expect(
+      errorOf(after, 0, {
+        type: "play",
+        card: hand[1]!,
+        cell: { x: 3, y: 0 },
+        placement: "down",
+        mat: 1,
+      }),
+    ).toBe("BadCell");
+    // The planted card is never an enemy card to its owner.
+    const ashfall = setup({
+      0: [
+        { x: 1, y: 0, def: "wick.ember" },
+        { x: 0, y: 0, def: "ashfall.root" },
+      ],
+      1: [{ x: 3, y: 0, def: "wick.ember", face: "down", owner: 0 }],
+    });
+    const a = run(ashfall.state, 0, { type: "invoke", path: [ashfall.ids[0]!, ashfall.ids[1]!] });
+    expect(a.state.pending).toBeNull();
+    expect(a.events.some((e) => e.type === "skipped" && e.reason === "noTarget")).toBe(true);
+  });
+
+  test("slide offers only the far end of each row and column", () => {
+    const { state, ids } = setup({
+      0: [
+        { x: 1, y: 1, def: "plumb-line.tide" },
+        { x: 3, y: 1, def: "wick.ember" },
+      ],
+    });
+    const s = run(state, 0, { type: "invoke", path: [ids[0]!] }, pick(ids[0]!)).state;
+    const p = s.pending?.prompt;
+    expect(p?.type === "chooseCell" && p.options).toEqual(
+      expect.arrayContaining([
+        { x: 1, y: 0 },
+        { x: 2, y: 1 },
+        { x: 1, y: 2 },
+        { x: 0, y: 1 },
+      ]),
+    );
+    expect(p?.type === "chooseCell" && p.options.length).toBe(4);
+  });
+
+  test("zone: edge and corner targets", () => {
+    const { state, ids } = setup({
+      0: [
+        { x: 2, y: 1, def: "cornerstone.ember" },
+        { x: 0, y: 0, def: "wick.ember" },
+        { x: 2, y: 0, def: "wick.ember" },
+      ],
+    });
+    const s = run(state, 0, { type: "invoke", path: [ids[0]!] }).state;
+    const p = s.pending?.prompt;
+    expect(p?.type === "chooseCard" && p.options).toEqual([ids[1], ids[2]]);
+    const keeper = setup({
+      0: [
+        { x: 0, y: 0, def: "corner-keeper" },
+        { x: 4, y: 0, def: "wick.ember" },
+        { x: 2, y: 0, def: "wick.veil" },
+      ],
+    });
+    const k = run(keeper.state, 0, { type: "invoke", path: [keeper.ids[0]!] }).state;
+    expect([0, 1, 2].map((i) => slotOf(k, 0, keeper.ids[i]!)?.sigils)).toEqual([1, 1, 0]);
+    expect(slotOf(k, 0, keeper.ids[0]!)?.ward).toBe(true);
+  });
+
+  test("the buried road: links pass through your own face-down cards", () => {
+    const row = (road: "up" | "down") =>
+      setup({
+        0: [
+          { x: 0, y: 0, def: "wick.ember" },
+          { x: 2, y: 0, def: "wick.ember", face: "down" },
+          { x: 4, y: 0, def: "wick.ember" },
+          { x: 2, y: 2, def: "buried-road", face: road },
+        ],
+      }).state;
+    expect(constellations(row("down"), 0)).toHaveLength(2);
+    expect(
+      constellations(row("up"), 0)
+        .map((c) => c.cards.length)
+        .toSorted((a, b) => a - b),
+    ).toEqual([1, 2]);
+  });
+
+  test("the four winds: one big enough constellation holds every corner", () => {
+    const ring = [
+      ...[0, 1, 2, 3, 4].map((x) => ({ x, y: 0, def: "hedge-charm.root" })),
+      { x: 0, y: 1, def: "hedge-charm.root" },
+      { x: 4, y: 1, def: "hedge-charm.root" },
+      { x: 0, y: 2, def: "hedge-charm.root" },
+    ];
+    const winds = (cards: typeof ring) => {
+      const { state } = setup({ 0: cards });
+      return {
+        ...state,
+        players: [{ ...state.players[0], greatWork: "four-winds" }, state.players[1]],
+      } as GameState;
+    };
+    expect(goalProgress(winds(ring), 0)).toEqual({ current: 3, target: 4 });
+    expect(goalProgress(winds([...ring, { x: 4, y: 2, def: "hedge-charm.root" }]), 0)).toEqual({
+      current: 4,
+      target: 4,
+    });
   });
 });

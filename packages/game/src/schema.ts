@@ -75,8 +75,14 @@ export const Condition = Schema.Union([
   Schema.Struct({ if: Schema.Literal("pathPosition"), n: Schema.Int }),
   /** This card ends a path of at least `n` cards. */
   Schema.Struct({ if: Schema.Literal("endsPath"), n: Schema.Int }),
+  /** The step onto this card crossed at least `n` empty cells (never the first card or a reveal). */
+  Schema.Struct({ if: Schema.Literal("leap"), n: Schema.Int }),
 ]);
 export type Condition = typeof Condition.Type;
+
+/** Where on its mat a card sits: `edge` is any border cell (corners included). */
+export const Zone = Schema.Literals(["edge", "corner"]);
+export type Zone = typeof Zone.Type;
 
 /** How an effect finds the cards it touches. */
 export const Target = Schema.Union([
@@ -90,14 +96,17 @@ export const Target = Schema.Union([
     excludeSelf: Schema.optionalKey(Schema.Boolean),
     /** Only lesser cards qualify. */
     lesser: Schema.optionalKey(Schema.Boolean),
+    zone: Schema.optionalKey(Zone),
   }),
   /** Every matching card, no choice. */
   Schema.Struct({
     pick: Schema.Literal("all"),
     side: Side,
-    scope: Schema.Literals(["constellation", "mat"]),
+    /** `row` / `column`: the line through this card (on the enemy mat, the same row or column index). */
+    scope: Schema.Literals(["constellation", "mat", "row", "column"]),
     face: Schema.optionalKey(Schema.Literals(["up", "down"])),
     lesser: Schema.optionalKey(Schema.Boolean),
+    zone: Schema.optionalKey(Zone),
   }),
 ]);
 export type Target = typeof Target.Type;
@@ -113,10 +122,20 @@ export const CardEffect = Schema.Union([
   /** Search your deck for a card (with `tag`, or any card when null), put it in hand, shuffle. */
   Schema.Struct({ op: Schema.Literal("search"), tag: Schema.NullOr(Tag), ...effectBase }),
   Schema.Struct({ op: Schema.Literal("extraPlay"), n: Schema.Int, ...effectBase }),
+  /** You may play `n` cards face down into empty cells of the enemy mat this turn (they stay yours). */
+  Schema.Struct({ op: Schema.Literal("hexPlay"), n: Schema.Int, ...effectBase }),
   /** Your next invoke this turn may include `n` more cards. */
   Schema.Struct({ op: Schema.Literal("extendPath"), n: Schema.Int, ...effectBase }),
-  /** Move a card to an empty cell of the mat it is on. */
-  Schema.Struct({ op: Schema.Literal("move"), target: Target, ...effectBase }),
+  /**
+   * Move a card to an empty cell of the mat it is on. `slide`: only to the last empty cell in each
+   * of the four directions from it (the far end of its row or column).
+   */
+  Schema.Struct({
+    op: Schema.Literal("move"),
+    target: Target,
+    slide: Schema.optionalKey(Schema.Boolean),
+    ...effectBase,
+  }),
   /** Swap the cells of two cards on the same mat. */
   Schema.Struct({ op: Schema.Literal("swap"), side: Side, ...effectBase }),
   /** Turn a face-up card 180°: toggles reversed. */
@@ -141,12 +160,16 @@ export type CardEffect = typeof CardEffect.Type;
 export type EffectOp = CardEffect["op"];
 
 /** Continuous abilities of a face-up card. */
-export const Static = Schema.Struct({
-  type: Schema.Literal("power"),
-  /** `own`: your constellations get `n` power. `enemy`: theirs do (usually negative). */
-  side: Schema.Literals(["own", "enemy"]),
-  n: Schema.Int,
-});
+export const Static = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("power"),
+    /** `own`: your constellations get `n` power. `enemy`: theirs do (usually negative). */
+    side: Schema.Literals(["own", "enemy"]),
+    n: Schema.Int,
+  }),
+  /** Your sight lines pass through your own face-down cards. */
+  Schema.Struct({ type: Schema.Literal("linkThrough") }),
+]);
 export type Static = typeof Static.Type;
 
 /** How a Great Work is won. Progress is always `metric >= n`. */
@@ -160,6 +183,8 @@ export const Goal = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sigils"), n: Schema.Int }),
   /** One constellation has face-up cards in `n` distinct columns. */
   Schema.Struct({ type: Schema.Literal("constellationColumns"), n: Schema.Int }),
+  /** One constellation of `size`+ cards has a face-up card in `n` (all four) corner cells. */
+  Schema.Struct({ type: Schema.Literal("corners"), n: Schema.Int, size: Schema.Int }),
 ]);
 export type Goal = typeof Goal.Type;
 
@@ -267,6 +292,8 @@ export const PlayerState = Schema.Struct({
   void: Schema.Array(CardId),
   /** Card plays (or flips, when flips cost a play) left this turn. */
   plays: Schema.Int,
+  /** Face-down plays onto the enemy mat left this turn, granted by effects. */
+  hexPlays: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   /** Free flips left this turn (only with `flipCost: "free"`). */
   flips: Schema.Int,
   /** Extra path length for this player's next invoke this turn. */
@@ -318,6 +345,8 @@ export const Frame = Schema.Struct({
   pathLength: Schema.Int,
   /** `end` resolution: number of other cards on the path. */
   boost: Schema.Int,
+  /** Empty cells crossed by the step onto this card on the path (0 for the first card). */
+  gap: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 export type Frame = typeof Frame.Type;
 
@@ -358,7 +387,7 @@ export const Placement = Schema.Literals(["upright", "reversed", "down"]);
 export type Placement = typeof Placement.Type;
 
 export const Action = Schema.Union([
-  /** Play from hand. `mat` defaults to your own; the opponent's only for face-down hex plays. */
+  /** Play from hand. `mat` defaults to your own; the opponent's only for face-down hex plays (by rule or effect). */
   Schema.Struct({
     type: Schema.Literal("play"),
     card: CardId,
@@ -487,7 +516,7 @@ export const GameEvent = Schema.Union([
   ev("wardBroken", { mat: Seat, card: CardId }),
   ev("marked", { mat: Seat, card: CardId, n: Schema.Int, total: Schema.Int }),
   ev("searched", { seat: Seat, card: CardId, def: Schema.NullOr(DefId) }),
-  ev("extraPlay", { seat: Seat, n: Schema.Int }),
+  ev("extraPlay", { seat: Seat, n: Schema.Int, enemy: Schema.optionalKey(Schema.Boolean) }),
   ev("pathExtended", { seat: Seat, n: Schema.Int }),
   ev("turnEnded", { seat: Seat }),
   ev("won", { seat: Seat, reason: Schema.Literals(["greatWork", "concede"]) }),
@@ -518,6 +547,7 @@ export const PublicPlayer = Schema.Struct({
   deckCount: Schema.Int,
   void: Schema.Array(Schema.Struct({ id: CardId, def: DefId })),
   plays: Schema.Int,
+  hexPlays: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   flips: Schema.Int,
   pathBonus: Schema.Int,
   longestPath: Schema.Int,

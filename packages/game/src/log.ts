@@ -20,6 +20,8 @@ const did = (op: string, n: number) => {
       return "search the deck";
     case "extraPlay":
       return `play ${n} more card${n === 1 ? "" : "s"} this turn`;
+    case "hexPlay":
+      return `play ${n === 1 ? "a card" : cards(n)} onto the enemy mat`;
     case "extendPath":
       return `next path ${cards(n)} longer`;
     case "move":
@@ -53,6 +55,8 @@ const noun = (op: string) => {
       return "search";
     case "extraPlay":
       return "extra play";
+    case "hexPlay":
+      return "play onto the enemy mat";
     case "extendPath":
       return "longer path";
     case "move":
@@ -96,7 +100,11 @@ const nothing = (op: string) => {
 
 /** The clause of a condition that did not hold, in card words. */
 const unmet = (c: Condition) =>
-  c.if === "endsPath" ? `did not end a path of ${c.n}+` : `not ${ordinal(c.n)}+ on the path`;
+  c.if === "endsPath"
+    ? `did not end a path of ${c.n}+`
+    : c.if === "leap"
+      ? `no leap of ${c.n}+ onto it`
+      : `not ${ordinal(c.n)}+ on the path`;
 const ordinal = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
 const skipped = (e: Extract<GameEvent, { type: "skipped" }>, src: string, ids: string) => {
@@ -174,7 +182,9 @@ const eventLine = (e: GameEvent, nameOf: (card: string) => string) => {
     }
     case "effect": {
       const n =
-        e.op === "draw" || e.op === "extraPlay" || e.op === "extendPath" ? e.n : e.targets.length;
+        e.op === "draw" || e.op === "extraPlay" || e.op === "hexPlay" || e.op === "extendPath"
+          ? e.n
+          : e.targets.length;
       return `  ${name(e.def)} → ${did(e.op, n)}`;
     }
     case "skipped":
@@ -202,7 +212,9 @@ const eventLine = (e: GameEvent, nameOf: (card: string) => string) => {
     case "searched":
       return `  ${who(e.seat)} takes ${e.def === null ? "a card" : name(e.def)} from the deck and shuffles`;
     case "extraPlay":
-      return `  ${who(e.seat)} may play ${e.n} more card${e.n === 1 ? "" : "s"} this turn`;
+      return e.enemy
+        ? `  ${who(e.seat)} may play ${e.n === 1 ? "a card" : cards(e.n)} face down on the enemy mat this turn`
+        : `  ${who(e.seat)} may play ${e.n} more card${e.n === 1 ? "" : "s"} this turn`;
     case "pathExtended":
       return `  ${who(e.seat)} may invoke a path ${cards(e.n)} longer next`;
     case "turnEnded":
