@@ -4,9 +4,10 @@ import type { Geo } from "./geo.ts";
  * Where everything on the table goes, in logical pixels. The table is laid out once per
  * window size and mat size, then scaled to the window, so nothing moves while playing.
  *
- * Wide windows split into two equal columns, one per player: a score line on top, the mat
- * under it as large as the height allows, and a bottom band with the turn dock (left) and
- * your hand (right). Nothing takes permanent width beside the mats. Tall windows stack the mats.
+ * Wide windows have a score line per player on top, a stage for the mats, and a bottom band
+ * with the turn dock (left) and your hand (right). The stage shows both mats side by side, or
+ * one mat alone as large as it goes; only the mats change between views. Tall windows stack
+ * the mats.
  */
 export type Box = {
   readonly x: number;
@@ -17,8 +18,17 @@ export type Box = {
 
 type Side = { readonly grid: Box; readonly cloth: Box; readonly head: Box; readonly col: Box };
 
+/** What the table shows: the opponent's mat alone, both mats small, or yours alone. */
+export type TableView = "far" | "both" | "near";
+
 export type TableLayout = {
   readonly wide: boolean;
+  /** Whether one mat can be looked at alone. Tall windows always show both. */
+  readonly views: boolean;
+  /** Everything between the score lines and the bottom band. */
+  readonly stage: Box;
+  /** The view switch. */
+  readonly switcher: Box;
   readonly scale: number;
   readonly W: number;
   readonly H: number;
@@ -36,7 +46,7 @@ export type TableLayout = {
 
 /**
  * Smallest column gap, as a share of the card width: room for a link and its wall. Cards are
- * 2:3 by default, so five of them across is what limits a mat in most windows; a tight gap
+ * 2:3 by default, so a row of them is what limits two mats side by side; a tight gap
  * here is what keeps them large enough to read.
  */
 const GX = 0.17;
@@ -85,8 +95,9 @@ export const tableLayout = (o: {
   cols: number;
   rows: number;
   ratio: number;
+  view?: TableView;
 }): TableLayout => {
-  const { cols, rows, ratio } = o;
+  const { cols, rows, ratio, view = "both" } = o;
   const vw = Math.max(1, o.vw);
   const vh = Math.max(1, o.vh);
   const wide = vh <= vw * 1.08;
@@ -95,7 +106,7 @@ export const tableLayout = (o: {
     const scale = Math.min(vw / 1280, vh / 720);
     const W = vw / scale;
     const H = vh / scale;
-    // Cards are twice as tall as wide, so three rows of them nearly fill a wide screen: every
+    // Cards are taller than wide, so the rows of a mat nearly fill a wide screen: every
     // pixel of height spent here comes straight out of the mats. Keep these tight.
     const PAD = 6;
     const HEAD = 50;
@@ -105,50 +116,71 @@ export const tableLayout = (o: {
     const BOTTOM = 112;
     const MENU = 40;
     const DOCK = 470;
+    const SWITCH = 210;
     const colW = (W - PAD * 2 - SEAM) / 2;
-    const fits = (w: number) => {
-      const g = grid(cols, rows, w, ratio);
-      return (
-        g.width + CLOTH * 2 <= colW && PAD + HEAD + GAP + g.height + CLOTH * 2 + GAP + BOTTOM <= H
-      );
+    const clothY = PAD + HEAD + GAP;
+    const bottomY = H - BOTTOM;
+    const stage = at(PAD, clothY, W - PAD * 2, bottomY - GAP - clothY);
+    const tallest = stage.h - CLOTH * 2;
+    /** The mat that fits a box this wide, cards as large as the stage allows. */
+    const fit = (boxW: number, gxMax: number) => {
+      const w = solve((w) => {
+        const g = grid(cols, rows, w, ratio);
+        return g.width + CLOTH * 2 <= boxW && g.height <= tallest;
+      });
+      // Spare width goes between the cards, up to a share of their width.
+      const gx = cols > 1 ? Math.min((boxW - CLOTH * 2 - cols * w) / (cols - 1), w * gxMax) : 0;
+      // Where the width is what limits the cards there is height to spare: rows get the same
+      // gap as columns, never more.
+      const h = w * ratio;
+      const gy = rows > 1 ? Math.max(h * GY, Math.min(gx, (tallest - rows * h) / (rows - 1))) : 0;
+      return grid(cols, rows, w, ratio, gx, gy);
     };
-    const w = solve(fits);
-    // Cards as large as the height allows; spare width goes between them, so the mats span the window.
-    const gx = cols > 1 ? Math.min((colW - CLOTH * 2 - cols * w) / (cols - 1), w * GX_MAX) : 0;
-    // Where the width is what limits the cards there is height to spare: rows get the same gap
-    // as columns (never more), and the rest goes to the hand below, which then shows more of itself.
-    const h = w * ratio;
-    const tallest = H - (PAD + HEAD + GAP + CLOTH * 2 + GAP + BOTTOM);
-    const gy = rows > 1 ? Math.max(h * GY, Math.min(gx, (tallest - rows * h) / (rows - 1))) : 0;
-    const geo = grid(cols, rows, w, ratio, gx, gy);
+    const both = fit(colW, GX_MAX);
+    // One mat alone takes the stage. Its gaps stay modest, so it still reads as one grid.
+    const geo = view === "both" ? both : fit(stage.w, 0.5);
     const clothW = geo.width + CLOTH * 2;
     const clothH = geo.height + CLOTH * 2;
-    const clothY = PAD + HEAD + GAP;
-    const bottomY = clothY + clothH + GAP;
-    const side = (x: number): Side => {
-      const cx = x + (colW - clothW) / 2;
-      return {
-        col: at(x, PAD, colW, H - PAD * 2),
-        cloth: at(cx, clothY, clothW, clothH),
-        grid: at(cx + CLOTH, clothY + CLOTH, geo.width, geo.height),
-        head: at(x, PAD, colW - MENU - 10, HEAD),
-      };
-    };
-    const far = side(PAD);
-    const near = side(PAD + colW + SEAM);
+    const cy = clothY + (stage.h - clothH) / 2;
+    // The far mat is always to the left of the near one. Looking at one alone, the other is a
+    // screen away on its own side, so going between views is one move of the eye.
+    const far0 = PAD;
+    const near0 = PAD + colW + SEAM;
+    const mid = (W - clothW) / 2;
+    const clothX = {
+      both: [far0 + (colW - clothW) / 2, near0 + (colW - clothW) / 2],
+      far: [mid, mid + W],
+      near: [mid - W, mid],
+    }[view];
+    const menu = at(W - PAD - MENU, PAD, MENU, MENU);
+    // The view switch sits between the two score lines, which are the same width.
+    const headW = (menu.x - 10 - far0 - SWITCH - 24) / 2;
+    const switcher = at(far0 + headW + 12, PAD + 2, SWITCH, 34);
+    const side = (x: number, cx: number, head: Box): Side => ({
+      col: at(x, PAD, colW, H - PAD * 2),
+      cloth: at(cx, cy, clothW, clothH),
+      grid: at(cx + CLOTH, cy + CLOTH, geo.width, geo.height),
+      head,
+    });
+    const far = side(far0, clothX[0]!, at(far0, PAD, headW, HEAD));
+    const near = side(near0, clothX[1]!, at(switcher.x + SWITCH + 12, PAD, headW, HEAD));
     // Hand cards are larger than mat cards and wide enough on screen to show their names.
-    // The band is short, so they hang below the window; hovering lifts one clear.
+    // The band is short, so they hang below the window; hovering lifts one clear. Sized from
+    // the two-mat view, so the hand is the same in every view.
     const room = H - bottomY;
-    const hw = Math.min(132, Math.max(w * 1.3, 122 / scale), (room - 6) / 0.42 / ratio);
+    const hw = Math.min(132, Math.max(both.w * 1.3, 122 / scale), (room - 6) / 0.42 / ratio);
     const hh = hw * ratio;
     return {
       wide,
+      views: true,
       scale,
       W,
       H,
       geo,
       far,
       near,
+      stage,
+      switcher,
       dock: at(far.col.x, bottomY, DOCK, room - PAD),
       // The hand takes everything to the right of the dock, so a big hand still fits whole.
       hand: {
@@ -157,7 +189,7 @@ export const tableLayout = (o: {
         cardH: hh,
         tuck: Math.max(0, hh - room + 6),
       },
-      menu: at(W - PAD - MENU, PAD, MENU, MENU),
+      menu,
     };
   }
 
@@ -201,6 +233,9 @@ export const tableLayout = (o: {
   const col = at(PAD, PAD, W - PAD * 2, H - PAD * 2);
   return {
     wide,
+    views: false,
+    stage: at(x, farCloth.y, clothW, nearCloth.y + clothH - farCloth.y),
+    switcher: at(0, 0, 0, 0),
     scale,
     W,
     H,

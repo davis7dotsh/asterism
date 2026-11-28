@@ -4,7 +4,7 @@
   width; the log, rules and room controls live in a corner menu that opens over the table.
 -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { type Snippet, tick, untrack } from "svelte";
   import { getCard, heuristicBot, type Seat } from "@asterism/game";
   import CardFace, { warmPainting } from "@asterism/card-art/CardFace.svelte";
   import HowTo from "#lib/components/HowTo.svelte";
@@ -19,7 +19,7 @@
   import Mat from "./Mat.svelte";
   import PlayerHead from "./PlayerHead.svelte";
   import { Table } from "#lib/game/table.svelte.ts";
-  import { tableLayout } from "#lib/game/layout.ts";
+  import { type TableView, tableLayout } from "#lib/game/layout.ts";
   import { loadMirror, ratioOf, type LookConfig } from "#lib/look.ts";
   import { ICONS, TABLE_VARS, cardRings } from "#lib/game/marks.ts";
   import type { GameSession } from "#lib/session/types.ts";
@@ -63,16 +63,85 @@
   let far = $derived<Seat>(near === 0 ? 1 : 0);
   let ratio = $derived(ratioOf(look));
 
+  /** Which mats the table shows: theirs alone, both small, or yours alone. Spectators start on both. */
+  // svelte-ignore state_referenced_locally
+  let camera = $state<TableView>(session.seat === null ? "both" : "near");
   let L = $derived(
-    tableLayout({ vw, vh, cols: view?.config.cols ?? 5, rows: view?.config.rows ?? 3, ratio }),
+    tableLayout({ vw, vh, cols: view?.config.cols ?? 8, rows: view?.config.rows ?? 4, ratio, view: camera }),
   );
+  /** One mat fills the stage. */
+  let alone = $derived(L.views && camera !== "both");
   let invoking = $derived(table.mode.t === "invoke");
+
+  const VIEWS = [
+    { id: "far", label: "Theirs" },
+    { id: "both", label: "Both" },
+    { id: "near", label: "Yours" },
+  ] as const;
+  const pans: { far?: HTMLElement; near?: HTMLElement } = $state({});
+  /**
+   * Change view. Each mat starts where it was, at the size its cards were, and travels to its
+   * new place, so the three views read as one table seen from nearer or further.
+   */
+  const moveTo = async (to: TableView) => {
+    if (to === camera || !L.views) return;
+    const before = { far: L.far.cloth, near: L.near.cloth, w: L.geo.w };
+    table.closePeek();
+    camera = to;
+    await tick();
+    if (reduced) return;
+    const k = before.w / L.geo.w;
+    for (const side of ["far", "near"] as const) {
+      const a = before[side];
+      const b = L[side].cloth;
+      const dx = a.x + a.w / 2 - (b.x + b.w / 2) * k;
+      const dy = a.y + a.h / 2 - (b.y + b.h / 2) * k;
+      pans[side]?.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${k})` }, { transform: "none" }], {
+        duration: 340,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      });
+    }
+  };
+
+  /** The mats the game needs you to click on now: a prompt's targets, or your own while placing. */
+  let wanted = $derived.by(() => {
+    if (!view) return "";
+    const ids = table.promptCards;
+    const sides = new Set<"far" | "near">();
+    for (const s of table.promptSpots) sides.add(s.mat === near ? "near" : "far");
+    for (const seat of [near, far]) if (view.mats[seat].some((s) => s && ids.has(s.id))) sides.add(seat === near ? "near" : "far");
+    if (table.mode.t !== "idle") sides.add("near");
+    return [...sides].sort().join("+");
+  });
+  /** The view you chose, to come back to once the game has stopped needing another. */
+  let back: TableView | null = null;
+  $effect(() => {
+    const want = wanted;
+    untrack(() => {
+      if (!L.views) return;
+      if (!want) {
+        if (back) void moveTo(back);
+        back = null;
+        return;
+      }
+      if (camera === "both" || want === camera) return;
+      // Only a prompt sends you back after: a card you chose to play leaves you on your mat.
+      if (table.prompt) back ??= camera;
+      void moveTo(want === "far" || want === "near" ? want : "both");
+    });
+  });
+  const choose = (to: TableView) => {
+    back = null;
+    void moveTo(to);
+  };
   /**
    * The large card opens over the other player's column, against the seam: it never covers
    * the card under the pointer or the mat you are about to click. Fixed boxes, so nothing moves.
    */
   let inspectBox = $derived.by(() => {
-    const on = table.inspect?.over ?? near;
+    // With one mat on the stage it opens on the half the pointer is not in.
+    const from = table.inspect?.from;
+    const on = alone ? ((from?.x ?? vw) > vw / 2 ? near : far) : (table.inspect?.over ?? near);
     if (!L.wide) {
       const c = on === near ? L.far.cloth : L.near.cloth;
       const w = Math.min(400, L.W - 16);
@@ -94,7 +163,21 @@
    * 107px); below that the text-free tiny face with a name plate.
    */
   const detailFor = (px: number) => (px >= 100 ? ("medium" as const) : ("tiny" as const));
-  let matDetail = $derived(detailFor(L.geo.w * L.scale));
+  /** Both mats at once are an overview: condensed cards, whatever their size. Hover one to read it. */
+  let matDetail = $derived.by(() => {
+    if (!L.views) return detailFor(L.geo.w * L.scale);
+    // A mat alone is the close look: full faces from 76px, smaller than text is set for elsewhere.
+    return camera !== "both" && L.geo.w * L.scale >= 76 ? ("medium" as const) : ("tiny" as const);
+  });
+  /** Where the path preview opens: over their mat, or beside the path when yours has the stage. */
+  let previewBox = $derived.by(() => {
+    const m = table.mode;
+    if (!alone || !view || m.t !== "invoke") return { x: L.far.cloth.x, w: L.far.cloth.w, bottom: L.H - L.far.cloth.y - L.far.cloth.h, max: L.far.cloth.h };
+    const at = view.mats[near].findIndex((s) => s?.id === m.path[0]);
+    const left = at % view.config.cols >= view.config.cols / 2;
+    const w = Math.min(430, L.stage.w / 3);
+    return { x: left ? L.stage.x : L.stage.x + L.stage.w - w, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h };
+  });
 
   // Nothing left to play, flip or invoke: the turn ends itself, a beat after the last move lands.
   $effect(() => {
@@ -164,6 +247,12 @@
     // confirms the pending flip or invoke, even with a mat card focused from the last click.
     if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.closest(".choice")) return;
     switch (e.key) {
+      case "1":
+      case "2":
+      case "3":
+        if (!L.views) return;
+        choose(VIEWS[Number(e.key) - 1]!.id);
+        break;
       case "Escape":
         table.cancel();
         break;
@@ -179,7 +268,9 @@
         break;
       case "r":
       case "R":
-        table.togglePlacement("reversed");
+        // One key under the left hand: it invokes the traced path, and reverses a card being placed or flipped.
+        if (table.mode.t === "invoke") table.confirm();
+        else table.togglePlacement("reversed");
         break;
       case "f":
       case "F":
@@ -220,19 +311,35 @@
         <div class="headwrap" style:left="{m.box.head.x}px" style:top="{m.box.head.y}px">
           <PlayerHead {table} seat={m.seat} width={m.box.head.w} height={m.box.head.h} compact={!L.wide} />
         </div>
-        <!-- Your side is always the blue cloth, whichever seat you hold. -->
-        <Cloth
-          box={m.box.cloth}
-          grid={m.box.grid}
-          geo={L.geo}
-          side={m.seat === near ? 0 : 1}
-          active={view.active === m.seat && !winner}
-          won={winner === m.seat}
-        />
-        <div class="matwrap" style:left="{m.box.grid.x}px" style:top="{m.box.grid.y}px">
-          <Mat {table} mat={m.seat} geo={L.geo} flipped={m.flipped} {look} detail={matDetail} />
+        <div class="pan" bind:this={pans[m.seat === near ? "near" : "far"]} inert={L.views && camera === (m.seat === near ? "far" : "near")}>
+          <!-- Your side is always the blue cloth, whichever seat you hold. -->
+          <Cloth
+            box={m.box.cloth}
+            grid={m.box.grid}
+            geo={L.geo}
+            side={m.seat === near ? 0 : 1}
+            active={view.active === m.seat && !winner}
+            won={winner === m.seat}
+          />
+          <div class="matwrap" style:left="{m.box.grid.x}px" style:top="{m.box.grid.y}px">
+            <Mat {table} mat={m.seat} geo={L.geo} flipped={m.flipped} {look} detail={matDetail} />
+          </div>
         </div>
       {/each}
+
+      {#if L.views}
+        <div class="views" role="group" aria-label="View" style:left="{L.switcher.x}px" style:top="{L.switcher.y}px" style:width="{L.switcher.w}px" style:height="{L.switcher.h}px">
+          {#each VIEWS as v, i (v.id)}
+            {@const seat = v.id === "far" ? far : v.id === "near" ? near : null}
+            <button
+              type="button"
+              class={{ on: camera === v.id, turn: !winner && seat === view.active }}
+              aria-pressed={camera === v.id}
+              title="{v.label} ({i + 1})"
+              onclick={() => choose(v.id)}>{v.label}</button>
+          {/each}
+        </div>
+      {/if}
 
       <div class="dockwrap" style:left="{L.dock.x}px" style:top="{L.dock.y}px">
         <Dock {table} width={L.dock.w} height={L.dock.h} compact={!L.wide} />
@@ -271,7 +378,7 @@
       {#if table.myTurn && table.recap.length && table.mode.t === "idle" && !table.prompt}
         <!-- What they did on their turn, until you make your first move. Over the foot of their mat. -->
         {@const recapLines = [...table.recap].sort((x, y) => Number(y.includes(" your ")) - Number(x.includes(" your ")))}
-        <ul class="recap" style:left="{L.dock.x}px" style:bottom="{L.H - L.dock.y + 2}px" style:max-width="{L.far.cloth.w}px" aria-live="polite">
+        <ul class="recap" style:left="{L.dock.x}px" style:bottom="{L.H - L.dock.y + 2}px" style:max-width="{L.far.col.w}px" aria-live="polite">
           {#each recapLines.slice(0, recapLines.length > 4 ? 3 : 4) as line, i (i)}
             <li>{line}</li>
           {/each}
@@ -285,7 +392,7 @@
 
       {#if deckChoice}
         {@const cw = L.wide ? 150 : 104}
-        <div class="overlay" style:left="{L.far.col.x}px" style:width="{L.near.col.x + L.near.col.w - L.far.col.x}px" style:top="{L.far.cloth.y}px" style:height="{L.near.cloth.y + L.near.cloth.h - L.far.cloth.y}px">
+        <div class="overlay" style:left="{L.far.col.x}px" style:width="{L.near.col.x + L.near.col.w - L.far.col.x}px" style:top="{L.stage.y}px" style:height="{L.stage.h}px">
           <div class="choice">
             <div class="choice-title">{deckChoice.options.length ? "Choose a card to put in your hand" : "Nothing in your deck matches"}</div>
             <div class="choice-cards" style={cardRings(cw, cw * ratio)}>
@@ -336,8 +443,8 @@
 
       {#if invoking}
         <!-- The path preview rises from the dock over the far mat; nothing else may cover it. -->
-        {@const c = L.far.cloth}
-        <div class="preview" style:left="{c.x}px" style:bottom="{L.H - c.y - c.h}px" style:width="{c.w}px" style:max-height="{c.h}px">
+        {@const p = previewBox}
+        <div class="preview" style:left="{p.x}px" style:bottom="{p.bottom}px" style:width="{p.w}px" style:max-height="{p.max}px">
           <InvokePreview {table} size={L.wide ? 15 : 14} />
         </div>
       {/if}
@@ -409,6 +516,63 @@
   .matwrap,
   .dockwrap {
     position: absolute;
+  }
+  /* One side's cloth and mat, moved as one when the view changes. No size of its own. */
+  .pan {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+  }
+  .views {
+    position: absolute;
+    z-index: 28;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--px-hatch-gold-light) #0c081466;
+    border: 1px solid transparent;
+    border-image: var(--px-edge-gold);
+    border-radius: var(--radius);
+  }
+  .views button {
+    position: relative;
+    padding: 0;
+    font: inherit;
+    font-size: 15px;
+    color: var(--ink-soft);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .views button:hover {
+    color: var(--ink);
+    background: var(--px-hatch-gold);
+  }
+  .views button.on {
+    color: #1a0f08;
+    background: var(--px-burnish-gold) #cfaa58;
+  }
+  .views button:focus-visible {
+    outline: 1px solid #f3dfa6;
+    outline-offset: -3px;
+  }
+  /* Whose turn it is: a lit mark under that side's name. */
+  .views button.turn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    width: 18px;
+    height: 3px;
+    translate: -50% 0;
+    border-radius: 2px;
+    background: #7fc4ff;
+    box-shadow: 0 0 8px #7fc4ff;
+  }
+  .views button.on.turn::after {
+    background: #12305a;
+    box-shadow: none;
   }
   .menubtn {
     position: absolute;

@@ -133,7 +133,7 @@ export const QUESTIONS: ReadonlyArray<Question> = [
       label: `${m.cols} × ${m.rows}`,
       rules: { cols: m.cols, rows: m.rows },
     })),
-    current: "5x3",
+    current: "8x4",
     demo: "matSize",
   },
   {

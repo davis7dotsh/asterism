@@ -33,7 +33,7 @@ Working title: **Asterism** (OPEN).
 Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellation**, **focus**, **invoke**, **power**, **Great Work** (win-condition card, name OPEN), **lesser** / **major** cards, **the void** (each player's pile of destroyed, discarded and played-over cards). Full keyword list: `GLOSSARY` in `packages/game`.
 
 - Two players. Deck: 24 cards plus 1 Great Work. Opening hand 4. No hand limit. An empty deck just means no draw.
-- Mat: 5 columns × 3 rows per player (OPEN: 4×4, 6×4). Casual play uses an 8 × 5 table, the bounded stand-in for the unbounded casual canvas.
+- Mat: 8 columns × 4 rows per player (first played on 5×3; OPEN: 4×4, 6×4). Casual play uses an 8 × 5 table, the bounded stand-in for the unbounded casual canvas.
 - Turn: draw 1, then a free-order main phase, then end turn.
   - Play at most one card from hand into an empty cell of your own mat: upright, reversed, or face down.
   - Instead of playing, you may flip one of your face-down cards face up (OPEN: flipping is free).

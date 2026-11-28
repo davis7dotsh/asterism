@@ -12,9 +12,13 @@ import {
   makeRules,
 } from "../src/index.ts";
 
-/** A fresh game between the first two presets. */
+/** A fresh game between the first two presets, on the small 5×3 mat the rules tests are drawn on. */
 export const newGame = (rules: Partial<RulesConfig> = {}, seed: string | number = 1) => {
-  const r = createGame(makeRules(rules), [PRESET_DECKS[0]!, PRESET_DECKS[1]!], seed);
+  const r = createGame(
+    makeRules({ cols: 5, rows: 3, ...rules }),
+    [PRESET_DECKS[0]!, PRESET_DECKS[1]!],
+    seed,
+  );
   if (Result.isFailure(r)) throw new Error(r.failure.message);
   return r.success;
 };

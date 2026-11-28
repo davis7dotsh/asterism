@@ -160,7 +160,7 @@
       </span>
       <button type="button" class="ui-btn push" title="Backspace" disabled={n < 2} onclick={() => table.undoStep()}>Undo</button>
       <button type="button" class="ui-btn" title="Esc" onclick={() => table.cancel()}>Cancel</button>
-      <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>Enter</kbd></button>
+      <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>R</kbd></button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
         {#each PLACEMENTS as [p, label, key] (p)}
