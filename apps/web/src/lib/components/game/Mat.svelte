@@ -371,7 +371,8 @@
       next: m.t === "invoke" && table.nextSteps.has(id) && !table.shownPath.includes(id),
       end: m.t === "invoke" && table.pathEnds.has(id) && !table.nextSteps.has(id) && !table.shownPath.includes(id),
       ready: m.t === "idle" && !p && mine && (table.invokable.has(id) || table.flippable.has(id)),
-      pick: !!p && table.promptCards.has(id),
+      // A card the opponent planted here lights like a cell while you place a card: it can be played over.
+      pick: (!!p && table.promptCards.has(id)) || (m.t === "play" && !!where.get(id) && table.isSpot(table.playSpots, mat, where.get(id)!)),
       dim:
         (!!p && p.type === "chooseCard" && !table.promptCards.has(id)) ||
         (m.t === "invoke" && g !== focusGroup) ||

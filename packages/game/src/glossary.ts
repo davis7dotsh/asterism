@@ -64,7 +64,7 @@ const ENTRIES = [
   ),
   entry(
     "Enemy mat play",
-    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their sight lines but stays yours: never an enemy card to you, and destroyed it goes to your void.",
+    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their sight lines but stays yours: destroyed, it goes to your void; they may destroy it with their effects or play a card over it.",
     /on the enemy mat/i,
   ),
   entry(

@@ -796,3 +796,21 @@ describe("8×4 primitives", () => {
     });
   });
 });
+
+describe("planted cards", () => {
+  test("you may play over a card the opponent planted on your mat", () => {
+    const { state, ids } = setup(
+      { 0: [{ x: 2, y: 1, def: "wick.ember", face: "down", owner: 1 }] },
+      { hand: ["hedge-charm.root"] },
+    );
+    const card = state.players[0].hand[0]!;
+    const s = run(state, 0, {
+      type: "play",
+      card,
+      cell: { x: 2, y: 1 },
+      placement: "upright",
+    }).state;
+    expect(s.mats[0][1 * 5 + 2]?.id).toBe(card);
+    expect(s.players[1].void).toContain(ids[0]);
+  });
+});

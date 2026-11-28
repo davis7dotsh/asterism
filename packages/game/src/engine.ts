@@ -700,7 +700,9 @@ const play = (ctx: Ctx, seat: Seat, action: Extract<Action, { type: "play" }>) =
   const i = cellIndex(d.config, action.cell);
   const occupant = d.mats[mat][i];
   if (occupant) {
-    if (!(d.config.fullMat === "replace" && mat === seat && isFull(d, seat)))
+    // You may always play over a card the opponent planted on your mat; it goes to their void.
+    const planted = mat === seat && occupant.owner !== seat;
+    if (!planted && !(d.config.fullMat === "replace" && mat === seat && isFull(d, seat)))
       return fail("CellTaken", "That cell is taken");
     d.mats[mat][i] = null;
     d.players[occupant.owner].void.push(occupant.id);
@@ -918,7 +920,8 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
     );
   if (player.plays > 0) {
     const mine = state.mats[seat];
-    const free = mine.flatMap((s, i) => (s ? [] : [indexCell(config, i)]));
+    // Empty cells, and cells holding a card the opponent planted here (played over, it is destroyed).
+    const free = mine.flatMap((s, i) => (s && s.owner === seat ? [] : [indexCell(config, i)]));
     const cells =
       free.length === 0 && config.fullMat === "replace"
         ? mine.map((_, i) => indexCell(config, i))
