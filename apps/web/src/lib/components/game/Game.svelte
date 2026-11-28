@@ -110,15 +110,19 @@
     const sides = new Set<"far" | "near">();
     for (const s of table.promptSpots) sides.add(s.mat === near ? "near" : "far");
     for (const seat of [near, far]) if (view.mats[seat].some((s) => s && ids.has(s.id))) sides.add(seat === near ? "near" : "far");
-    if (table.mode.t !== "idle") sides.add("near");
+    // Placing a card: wherever it may go (a blocker may go on their mat). Flipping and tracing are on yours.
+    for (const s of table.playSpots) sides.add(s.mat === near ? "near" : "far");
+    if (table.mode.t !== "idle" && !sides.size) sides.add("near");
     return [...sides].sort().join("+");
   });
   /** The view you chose, to come back to once the game has stopped needing another. */
   let back: TableView | null = null;
   $effect(() => {
     const want = wanted;
+    // A window turned from tall to wide gets its views back: look again.
+    const views = L.views;
     untrack(() => {
-      if (!L.views) return;
+      if (!views) return;
       if (!want) {
         if (back) void moveTo(back);
         back = null;
@@ -245,7 +249,7 @@
     }
     // Enter on a focused card in the deck search picks that card. Everywhere else Enter
     // confirms the pending flip or invoke, even with a mat card focused from the last click.
-    if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.closest(".choice")) return;
+    if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.closest(".choice, .views")) return;
     switch (e.key) {
       case "1":
       case "2":
@@ -444,7 +448,7 @@
       {#if invoking}
         <!-- The path preview rises from the dock over the far mat; nothing else may cover it. -->
         {@const p = previewBox}
-        <div class="preview" style:left="{p.x}px" style:bottom="{p.bottom}px" style:width="{p.w}px" style:max-height="{p.max}px">
+        <div class={["preview", { through: alone }]} style:left="{p.x}px" style:bottom="{p.bottom}px" style:width="{p.w}px" style:max-height="{p.max}px">
           <InvokePreview {table} size={L.wide ? 15 : 14} />
         </div>
       {/if}
@@ -851,6 +855,11 @@
     background: var(--tx-panel-indigo), #0b0818;
     border: 1px solid transparent;
     border-image: var(--px-frame-gold);
+  }
+  /* Over your own mat it takes no clicks: the cards under it are still there to trace through. */
+  .preview.through {
+    pointer-events: none;
+    opacity: 0.94;
   }
   .modal {
     position: absolute;
