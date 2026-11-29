@@ -235,7 +235,7 @@ export const PRESET_DECKS: ReadonlyArray<PresetDeck> = [
   {
     id: "horizon",
     name: "Edge to Edge",
-    plan: "String one constellation across six columns, surveying sigils as it widens.",
+    plan: "String one constellation across seven columns, surveying sigils as it widens.",
     greatWork: "unbroken-horizon",
     cards: [
       "survey-chain.tide",

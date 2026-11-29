@@ -270,7 +270,12 @@
     }
     // Enter on a focused card in the deck search picks that card. Everywhere else Enter
     // confirms the pending flip or invoke, even with a mat card focused from the last click.
-    if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.closest(".choice, .views")) return;
+    if (
+      (e.key === "Enter" || e.key === " ") &&
+      e.target instanceof HTMLElement &&
+      e.target.closest(".choice, .views")
+    )
+      return;
     switch (e.key) {
       case "1":
       case "2":
