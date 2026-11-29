@@ -13,6 +13,11 @@ const ENTRIES = [
     /constellation/i,
   ),
   entry(
+    "Span",
+    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 7 columns needs at least 7 cards spread across the mat.",
+    /span/i,
+  ),
+  entry(
     "Power",
     "A constellation's power is its cards' stars plus their sigils and any modifiers, never below 0, and a path through it may make that many jumps (power 2 reaches 3 cards).",
     /power/i,
@@ -36,6 +41,36 @@ const ENTRIES = [
     "Ends a path of N+",
     "That part only happens when this card is the last card of an invoked path of at least N cards.",
     /ends a path of/i,
+  ),
+  entry(
+    "Leap N+",
+    "That part only happens when the step of the path onto this card crossed at least N empty cells, so never for the first card of a path or a reveal.",
+    /\bleap/i,
+  ),
+  entry(
+    "This row, this column",
+    "The row or column this card sits in; on the enemy mat it means the row or column at the same place on theirs.",
+    /this (row|column)/i,
+  ),
+  entry(
+    "Edge, corner",
+    "An edge card sits on the outer border of its mat, and a corner card in one of its four corner cells (corners are edges too).",
+    /\b(edge|corners?)\b/i,
+  ),
+  entry(
+    "Slide",
+    "Move a card in a straight line along its row or column as far as it goes, stopping at the last empty cell before a card or the edge of the mat.",
+    /\bslide/i,
+  ),
+  entry(
+    "Enemy mat play",
+    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their sight lines but stays yours: destroyed, it goes to your void; they may destroy it with their effects or play a card over it.",
+    /on the enemy mat/i,
+  ),
+  entry(
+    "Links through",
+    "While this card is face up, your sight lines pass over your own face-down cards as if those cells were empty.",
+    /pass through/i,
   ),
   entry(
     "Spent",

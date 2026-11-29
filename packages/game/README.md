@@ -44,9 +44,26 @@ if (Result.isSuccess(r)) {
 
 `src/cards.ts` is data built with the effect DSL in `src/dsl.ts`. Text is hand written from the keyword vocabulary in `src/glossary.ts`; Great Work text is generated from the goal (`goalText`). `test/cards.test.ts` enforces length limits, checks that text names every op, condition and search tag the card performs, and that every keyword on a card is in the glossary. Lesser ids are `name.suit` (`wick.ember`), majors and Great Works are slugs (`comet-unbound`). `artId` is shared by suit variants.
 
+### Great Works and preset decks
+
+One preset per Great Work (`PRESET_DECKS`), tuned on 8×4 with `vp run sim -- --games 12`:
+
+| Deck                       | Great Work           | Target                                      |
+| -------------------------- | -------------------- | ------------------------------------------- |
+| `orrery` Clockwork Heavens | The Grand Orrery     | a constellation of 10+                      |
+| `choir` Lamplighters       | The Choir of Lamps   | 6+ constellations of 2+                     |
+| `moonwell` Drowned Moon    | The Moonwell         | 9+ Moon cards in one constellation          |
+| `unmaking` Ash and Salt    | The Unmaking         | 13+ cards in the opposing void              |
+| `vault` Wax and Seal       | The Sealed Vault     | 15+ sigils on face-up cards                 |
+| `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 9+                         |
+| `horizon` Edge to Edge     | The Unbroken Horizon | one constellation spans 7+ columns          |
+| `winds` Four Quarters      | The Four Winds       | one constellation of 9+ holds all 4 corners |
+
+Spatial DSL pieces (see `schema.ts`): `all(side, "row" | "column")` (the line through the card, same index on the enemy mat), `zone: "edge" | "corner"` on targets, the `leap(n)` condition (empty cells crossed by the step onto the card, recorded as `Frame.gap`), `fx.move(target, { slide: true })`, `fx.hexPlay(n)` (face-down plays onto the enemy mat, counted in `PlayerState.hexPlays`; the planted card stays its owner's), the `linkThrough` static, and the `corners` goal.
+
 ## Scripts
 
-- `vp run sim -- --games 50` bot-vs-bot table across all preset pairings. Flags: `--bot random|rush`, `--vs <bot>` (seat 1 uses another bot; `rush` only builds its own Great Work), `--rules key=value,...`, `--decks a,b`, `--focus <deck>` (only pairings with that deck), `--gw deck=greatWork`, `--log <seed>` (print one game), `--sweep` (one summary row per mat preset and per rules option).
+- `vp run sim -- --games 50` bot-vs-bot table across all preset pairings. Flags: `--bot random|rush`, `--vs <bot>` (seat 1 uses another bot; `rush` only builds its own Great Work), `--rules key=value,...`, `--decks a,b`, `--focus <deck>` (only pairings with that deck), `--gw deck=greatWork`, `--goals four-winds=4x9,unmaking=14` (override Great Work targets), `--log <seed>` (print one game), `--sweep` (one summary row per mat preset and per rules option).
 
 ## Bots
 

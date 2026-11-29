@@ -878,3 +878,40 @@ export const TABLE_VARS =
         `[data-kind="${kind}"]{--tx-kring:var(--tx-ring-${kind});--tx-kspark:var(--tx-spark-${kind});--r-hit:var(--r-${kind})}`,
     )
     .join("");
+
+/** The focus token, and the mark of whose turn it is: a ring gone round twice with a little shading inside, and a four-pointed star cut by hand. */
+export const FOCUS = (() => {
+  const r = rng(404);
+  const j = () => (r() - 0.5) * 1.3;
+  const tips = [0, 1, 2, 3].map((i) => (i * Math.PI) / 2 - Math.PI / 2);
+  const star = tips
+    .map((a, i) => {
+      const tip = 14.2 + r() * 1.6;
+      const b = a + Math.PI / 4;
+      return `${i ? "L" : "M"}${(Math.cos(a) * tip + j() * 0.4).toFixed(1)} ${(Math.sin(a) * tip + j() * 0.4).toFixed(1)}L${(Math.cos(b) * 4.5 + j() * 0.5).toFixed(1)} ${(Math.sin(b) * 4.5 + j() * 0.5).toFixed(1)}`;
+    })
+    .join("");
+  let shade = "";
+  for (let y = -9; y < 10; y += 2.6) {
+    const half = Math.sqrt(144 - y * y) * (0.7 + r() * 0.2);
+    shade += stroke(r, -half, y + j() * 0.4, half * (0.6 + r() * 0.4), y + j() * 0.4, 0.5, 9999);
+  }
+  // Its light: short rays leaving the ring, each thinning to a point, long and short by turns.
+  let rays = "";
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * 6.283 + (r() - 0.5) * 0.14;
+    const from = 15.2 + r() * 1.2;
+    const to = from + (i % 2 ? 3.5 : 7.5) * (0.8 + r() * 0.5);
+    const half = 0.85;
+    const at = (rad: number, side: number) =>
+      `${(Math.cos(a) * rad - Math.sin(a) * side).toFixed(1)} ${(Math.sin(a) * rad + Math.cos(a) * side).toFixed(1)}`;
+    rays += `M${at(from, -half)}L${at(to, j() * 0.4)}L${at(from, half)}Z`;
+  }
+  return {
+    ring: ringPath(r, 0, 0, 13, 1.1, 0.06),
+    again: ringPath(r, 0.4, -0.3, 11.6, 0.7, 0.06),
+    shade,
+    rays,
+    star: `${star}Z`,
+  };
+})();

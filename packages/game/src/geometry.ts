@@ -1,5 +1,5 @@
 import { getCard } from "./cards.ts";
-import type { CardId, Cell, Mat, Port, RulesConfig, Seat, Slot } from "./schema.ts";
+import type { CardId, Cell, Mat, Port, RulesConfig, Seat, Slot, Zone } from "./schema.ts";
 
 /** Anything with mats and rules: a `GameState` or a `PlayerView`. */
 export type Board = {
@@ -35,6 +35,65 @@ export const inBounds = (config: RulesConfig, cell: Cell) =>
   cell.x < config.cols &&
   cell.y < config.rows;
 
+/** Whether a cell is in a zone: `edge` is the border of the mat (corners included). */
+export const inZone = (config: RulesConfig, cell: Cell, zone: Zone) => {
+  const sideX = cell.x === 0 || cell.x === config.cols - 1;
+  const sideY = cell.y === 0 || cell.y === config.rows - 1;
+  return zone === "corner" ? sideX && sideY : sideX || sideY;
+};
+
+/** The four corner cells of a mat. */
+export const cornerCells = (config: RulesConfig): ReadonlyArray<Cell> => [
+  { x: 0, y: 0 },
+  { x: config.cols - 1, y: 0 },
+  { x: 0, y: config.rows - 1 },
+  { x: config.cols - 1, y: config.rows - 1 },
+];
+
+/**
+ * Where a slide can take the card at `index`: in each direction, the last empty cell before a
+ * card or the edge. Zero to four cells.
+ */
+export const slideCells = (board: Board, mat: Seat, index: number): ReadonlyArray<Cell> => {
+  const { config } = board;
+  const from = indexCell(config, index);
+  return Object.values(STEP).flatMap(([dx, dy]) => {
+    let last: Cell | null = null;
+    for (
+      let c = { x: from.x + dx, y: from.y + dy };
+      inBounds(config, c) && !board.mats[mat][cellIndex(config, c)];
+      c = { x: c.x + dx, y: c.y + dy }
+    )
+      last = c;
+    return last ? [last] : [];
+  });
+};
+
+/** Empty cells strictly between two cells of one row or column. */
+export const gapBetween = (board: Board, mat: Seat, a: Cell, b: Cell) => {
+  const { config } = board;
+  const dx = Math.sign(b.x - a.x);
+  const dy = Math.sign(b.y - a.y);
+  if (dx !== 0 && dy !== 0) return 0;
+  let n = 0;
+  for (
+    let c = { x: a.x + dx, y: a.y + dy };
+    c.x !== b.x || c.y !== b.y;
+    c = { x: c.x + dx, y: c.y + dy }
+  )
+    if (!board.mats[mat][cellIndex(config, c)]) n++;
+  return n;
+};
+
+/** Whether `mat` has a face-up card of its owner that lets links pass through face-down cards. */
+const linksThrough = (board: Board, mat: Seat) =>
+  board.mats[mat].some(
+    (s) =>
+      s?.face === "up" &&
+      s.owner === mat &&
+      (getCard(s.def).statics ?? []).some((st) => st.type === "linkThrough"),
+  );
+
 /** Ports a card on a mat actually has right now. Face-down cards have none. */
 export const activePorts = (slot: Slot, config: RulesConfig): ReadonlyArray<Port> => {
   if (slot.face === "down") return [];
@@ -68,6 +127,7 @@ export type Sightline = {
 export const sightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> => {
   const { config } = board;
   const slots = board.mats[mat];
+  const through = linksThrough(board, mat);
   const out: Sightline[] = [];
   slots.forEach((slot, i) => {
     if (!slot) return;
@@ -79,7 +139,8 @@ export const sightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> =>
       let hit: Slot | null = null;
       while (cx >= 0 && cy >= 0 && cx < config.cols && cy < config.rows) {
         const s = slots[cy * config.cols + cx];
-        if (s) {
+        // The Buried Road: the owner's own face-down cards no longer block.
+        if (s && !(through && s.face === "down" && s.owner === mat)) {
           hit = s;
           break;
         }
@@ -122,7 +183,7 @@ export const staticPower = (board: Board, mat: Seat) => {
     for (const slot of board.mats[side]) {
       if (slot?.face !== "up") continue;
       for (const s of getCard(slot.def).statics ?? [])
-        if ((s.side === "own") === (side === mat)) n += s.n;
+        if (s.type === "power" && (s.side === "own") === (side === mat)) n += s.n;
     }
   return n;
 };
@@ -162,6 +223,20 @@ export const constellations = (board: Board, mat: Seat): ReadonlyArray<Constella
     });
   }
   return out;
+};
+
+/** Distinct columns and rows the given cards occupy on `mat` (their span). */
+export const spanOf = (board: Board, mat: Seat, cards: ReadonlyArray<CardId>) => {
+  const wanted = new Set(cards);
+  const cols = new Set<number>();
+  const rows = new Set<number>();
+  board.mats[mat].forEach((slot, i) => {
+    if (!slot || !wanted.has(slot.id)) return;
+    const cell = indexCell(board.config, i);
+    cols.add(cell.x);
+    rows.add(cell.y);
+  });
+  return { columns: cols.size, rows: rows.size };
 };
 
 /** Maximum number of cards on a path through a constellation with this power. */

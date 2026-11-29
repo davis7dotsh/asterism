@@ -2,18 +2,23 @@
 
 # Asterism
 
-A two-player card game played in the browser. You lay cards on your own mat, link them into constellations, then trace a path through a constellation to fire every card on it.
+A two-player card game played in the browser. You lay cards on your own 8 × 4 mat, link them into constellations, then trace a path through a constellation to fire every card on it.
 
 Game design by Jamie. Created in [T3 Code](https://t3.codes).
 
-![The table mid-game](docs/screenshots/table.jpg)
+![Your mat, close up](docs/screenshots/table.jpg)
+
+![Both mats at once](docs/screenshots/both.jpg)
+
+The table has three views: your mat close up, theirs, or both at once with condensed cards. Hover a card in any of them to read it in full.
 
 ## How it plays
 
 - **Play one card a turn** onto your own mat: upright, reversed, or face down as a blocker.
-- **Cards link through ports.** Two face-up cards in the same row or column link when their ports face each other and nothing sits between them. Linked cards form a constellation.
+- **Cards link through ports.** Two face-up cards in the same row or column link when their ports face each other and nothing sits between them, however far apart. Linked cards form a constellation.
 - **Invoke a constellation** by tracing a path through it. Every card on the path fires in order. A constellation's power sets how long the path can be.
-- **You never touch the other mat directly.** You win races and break theirs with effects that move, flip, swap and destroy cards.
+- **You never link to the other mat.** You win races and break theirs with effects that move, flip, swap and destroy cards, or by planting a face-down card in the gap of a long link.
+- **Where a card sits matters.** Some cards act on their whole row or column, reward a leap across empty cells, slide to the far edge, or care about edges and corners.
 - **Every deck has its own win condition**, a Great Work both players can see from the start.
 
 |                                                                                                                         |                                                                                                                             |
@@ -23,7 +28,7 @@ Game design by Jamie. Created in [T3 Code](https://t3.codes).
 
 ## The cards
 
-56 cards across four suits (Ember, Tide, Root, Veil), suitless majors and six Great Works. The frames are drawn as coloured pencil; the pictures are gouache paintings laid stroke by stroke by an offline painter in this repo.
+77 cards: 54 lesser cards across four suits (Ember, Tide, Root, Veil), 15 suitless majors and eight Great Works. The frames are drawn as coloured pencil; the pictures are gouache paintings laid stroke by stroke by an offline painter in this repo.
 
 ![Every card](docs/screenshots/cards.jpg)
 
@@ -33,13 +38,14 @@ Game design by Jamie. Created in [T3 Code](https://t3.codes).
 | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | ![Lobby](docs/screenshots/lobby.jpg) Open a room and share its code, or practise against the bot | ![Winning](docs/screenshots/finale.jpg) Completing a Great Work                                                 |
 | ![Library](docs/screenshots/library.jpg) The Library: every card, the rules and a glossary       | ![A card in the Library](docs/screenshots/card.jpg) One card: its suits, ports and the decks it is in           |
-| ![Deck builder](docs/screenshots/decks.jpg) Six preset decks and a deck builder                  | ![Design Lab](docs/screenshots/lab.jpg) The Design Lab: open rules questions you can pick an answer to and play |
+| ![Deck builder](docs/screenshots/decks.jpg) Eight preset decks and a deck builder                | ![Design Lab](docs/screenshots/lab.jpg) The Design Lab: open rules questions you can pick an answer to and play |
 
 ## What is here
 
 - Real-time rooms by code, with reconnect, rematch and spectators
 - A practice bot that runs in the browser with no server
-- Six preset decks, a deck builder, and rules variants (mat size, flip cost and more) per room
+- Eight preset decks, a deck builder, and rules variants (mat size, flip cost and more) per room
+- Keys under the left hand for every action, so the other stays on the mouse
 - A pure, deterministic rules engine with a seeded RNG, shared by client, server and bots
 - A headless CLI that plays, soaks and screenshots games
 

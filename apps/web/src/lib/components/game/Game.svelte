@@ -155,11 +155,13 @@
     }
     // Over the far column it stops above the dock, so End turn and the placement stay in reach.
     const col = on === near ? L.far.col : L.near.col;
-    const h = on === near ? L.dock.y - col.y - 4 : col.h;
+    // With one mat on the stage it keeps to the stage: the score lines, the view switch and the hand stay in sight.
+    const top = alone ? L.stage.y : col.y;
+    const h = alone ? L.stage.h : on === near ? L.dock.y - col.y - 4 : col.h;
     // As large as the height allows, but never so wide that the text beside it has under 260px.
     const card = Math.min(L.W * 0.3, (h - 24) / ratio, col.w - 302);
     const w = Math.min(col.w, card + 330);
-    return { x: on === near ? col.x + col.w - w : col.x, y: col.y, w, h, card, row: true };
+    return { x: on === near ? col.x + col.w - w : col.x, y: top, w, h, card, row: true };
   });
   /**
    * The width a card is drawn at on screen decides how much it shows: the medium face (name and
@@ -177,10 +179,14 @@
   let previewBox = $derived.by(() => {
     const m = table.mode;
     if (!alone || !view || m.t !== "invoke") return { x: L.far.cloth.x, w: L.far.cloth.w, bottom: L.H - L.far.cloth.y - L.far.cloth.h, max: L.far.cloth.h };
-    const at = view.mats[near].findIndex((s) => s?.id === m.path[0]);
-    const left = at % view.config.cols >= view.config.cols / 2;
+    // On the side the constellation is not on. On the right it stands on the foot of the window, over the hand, which a trace does not need.
+    const cards = new Set(table.invokeGroup?.cards ?? m.path);
+    const xs = view.mats[near].flatMap((s, i) => (s && cards.has(s.id) ? [i % view.config.cols] : []));
+    const left = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length) >= (view.config.cols - 1) / 2;
     const w = Math.min(430, L.stage.w / 3);
-    return { x: left ? L.stage.x : L.stage.x + L.stage.w - w, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h };
+    return left
+      ? { x: L.stage.x, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h }
+      : { x: L.stage.x + L.stage.w - w, w, bottom: 4, max: L.H - L.stage.y - 8 };
   });
 
   // Nothing left to play, flip or invoke: the turn ends itself, a beat after the last move lands.
@@ -235,6 +241,21 @@
   const typing = (e: KeyboardEvent) =>
     e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, [contenteditable]");
 
+  let turnBegan = 0;
+  $effect(() => {
+    if (table.myTurn) turnBegan = performance.now();
+  });
+
+  /** Take the next (or last) playable card in hand, for the mouse to place. */
+  const pickHand = (step: 1 | -1) => {
+    if (!view || table.prompt || table.animating) return;
+    const hand = view.hand.filter((h) => table.playable.has(h.id));
+    const m = table.mode;
+    const at = m.t === "play" ? hand.findIndex((h) => h.id === m.card) : step > 0 ? -1 : 0;
+    const next = hand[(at + step + hand.length) % hand.length];
+    if (next && !(m.t === "play" && m.card === next.id)) table.selectHand(next.id);
+  };
+
   const onkey = (e: KeyboardEvent) => {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     // A dialog is open: only its own keys work, never a game action behind it.
@@ -249,7 +270,12 @@
     }
     // Enter on a focused card in the deck search picks that card. Everywhere else Enter
     // confirms the pending flip or invoke, even with a mat card focused from the last click.
-    if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.closest(".choice, .views")) return;
+    if (
+      (e.key === "Enter" || e.key === " ") &&
+      e.target instanceof HTMLElement &&
+      e.target.closest(".choice, .views")
+    )
+      return;
     switch (e.key) {
       case "1":
       case "2":
@@ -258,17 +284,39 @@
         choose(VIEWS[Number(e.key) - 1]!.id);
         break;
       case "Escape":
+      case "q":
+      case "Q":
         table.cancel();
         break;
       case "Tab":
-        if (!table.cycleRoute()) return;
+      case "w":
+      case "W":
+        if (!table.cycleRoute() && e.key === "Tab") return;
         break;
       case "Enter":
+      case " ":
         table.confirm();
+        break;
+      case "a":
+      case "A":
+        pickHand(-1);
+        break;
+      case "d":
+      case "D":
+        pickHand(1);
+        break;
+      case "s":
+      case "S":
+        if (table.prompt) table.act({ type: "skip" });
+        break;
+      case "z":
+      case "Z":
+        table.undoStep();
         break;
       case "e":
       case "E":
-        table.endTurn();
+        // Not in the first moment of a turn: a press meant for the last turn must not end this one.
+        if (performance.now() - turnBegan > 700) table.endTurn();
         break;
       case "r":
       case "R":
@@ -278,7 +326,9 @@
         break;
       case "f":
       case "F":
-        table.togglePlacement("down");
+        // F flips: it confirms a flip being set up, and sets a card being placed face down.
+        if (table.mode.t === "flip") table.confirm();
+        else table.togglePlacement("down");
         break;
       case "Backspace":
         table.undoStep();
@@ -417,7 +467,7 @@
                 </button>
               {/each}
             </div>
-            <button type="button" class="ui-btn" onclick={() => table.act({ type: "skip" })}>Skip</button>
+            <button type="button" class="ui-btn" onclick={() => table.act({ type: "skip" })}>Skip <kbd>S</kbd></button>
           </div>
         </div>
       {/if}
@@ -571,11 +621,11 @@
     height: 3px;
     translate: -50% 0;
     border-radius: 2px;
-    background: #7fc4ff;
-    box-shadow: 0 0 8px #7fc4ff;
+    background: #ffd66b;
+    box-shadow: 0 0 8px #ffb93b;
   }
   .views button.on.turn::after {
-    background: #12305a;
+    background: #4a2c06;
     box-shadow: none;
   }
   .menubtn {
@@ -627,7 +677,15 @@
     border-image: var(--tx-edge-salmon);
     border-radius: var(--radius);
     pointer-events: none;
-    animation: recap 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* It covers the foot of a mat, so it does not stay: read, then gone (the log keeps it). */
+    animation:
+      recap 300ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      recap-out 600ms ease-in 7s forwards;
+  }
+  @keyframes recap-out {
+    to {
+      opacity: 0;
+    }
   }
   .recap li {
     padding-left: 16px;

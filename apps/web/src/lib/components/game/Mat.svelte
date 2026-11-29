@@ -32,8 +32,8 @@
     portPoint,
   } from "#lib/game/geo.ts";
   import type { LookConfig } from "#lib/look.ts";
-  import { cardRings, castShadow, ringPath, seedOf, sightLine } from "#lib/game/marks.ts";
-  import { rng, stroke } from "#lib/theme/pencil.ts";
+  import { FOCUS, cardRings, castShadow, seedOf, sightLine } from "#lib/game/marks.ts";
+  import { rng } from "#lib/theme/pencil.ts";
 
   let {
     table,
@@ -365,12 +365,14 @@
     return {
       spent: showSpent && slot.spent,
       fresh: table.fresh.has(id),
-      onpath: m.t === "invoke" && table.shownPath.includes(id),
+      // The card a flip is being set up for is marked like a card on a path.
+      onpath: (m.t === "invoke" && table.shownPath.includes(id)) || (m.t === "flip" && m.card === id),
       trying: m.t === "invoke" && table.hoverCard === id && !m.path.includes(id),
       next: m.t === "invoke" && table.nextSteps.has(id) && !table.shownPath.includes(id),
       end: m.t === "invoke" && table.pathEnds.has(id) && !table.nextSteps.has(id) && !table.shownPath.includes(id),
       ready: m.t === "idle" && !p && mine && (table.invokable.has(id) || table.flippable.has(id)),
-      pick: !!p && table.promptCards.has(id),
+      // A card the opponent planted here lights like a cell while you place a card: it can be played over.
+      pick: (!!p && table.promptCards.has(id)) || (m.t === "play" && !!where.get(id) && table.isSpot(table.playSpots, mat, where.get(id)!)),
       dim:
         (!!p && p.type === "chooseCard" && !table.promptCards.has(id)) ||
         (m.t === "invoke" && g !== focusGroup) ||
@@ -393,36 +395,6 @@
     easing: cubicOut,
     css: (t: number) => `opacity:${t}; scale:${0.8 + 0.2 * t}`,
   });
-
-  /** The focus token: a ring gone round twice with a little shading inside, and a four-pointed star cut by hand. */
-  const FOCUS = (() => {
-    const r = rng(404);
-    const j = () => (r() - 0.5) * 1.3;
-    const tips = [0, 1, 2, 3].map((i) => (i * Math.PI) / 2 - Math.PI / 2);
-    const star = tips
-      .map((a, i) => {
-        const tip = 14.2 + r() * 1.6;
-        const b = a + Math.PI / 4;
-        return `${i ? "L" : "M"}${(Math.cos(a) * tip + j() * 0.4).toFixed(1)} ${(Math.sin(a) * tip + j() * 0.4).toFixed(1)}L${(Math.cos(b) * 4.5 + j() * 0.5).toFixed(1)} ${(Math.sin(b) * 4.5 + j() * 0.5).toFixed(1)}`;
-      })
-      .join("");
-    let shade = "";
-    for (let y = -9; y < 10; y += 2.6) {
-      const half = Math.sqrt(144 - y * y) * (0.7 + r() * 0.2);
-      shade += stroke(r, -half, y + j() * 0.4, half * (0.6 + r() * 0.4), y + j() * 0.4, 0.5, 9999);
-    }
-    // Its light: short rays leaving the ring, each thinning to a point, long and short by turns.
-    let rays = "";
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * 6.283 + (r() - 0.5) * 0.14;
-      const from = 15.2 + r() * 1.2;
-      const to = from + (i % 2 ? 3.5 : 7.5) * (0.8 + r() * 0.5);
-      const half = 0.85;
-      const at = (rad: number, side: number) => `${(Math.cos(a) * rad - Math.sin(a) * side).toFixed(1)} ${(Math.sin(a) * rad + Math.cos(a) * side).toFixed(1)}`;
-      rays += `M${at(from, -half)}L${at(to, j() * 0.4)}L${at(from, half)}Z`;
-    }
-    return { ring: ringPath(r, 0, 0, 13, 1.1, 0.06), again: ringPath(r, 0.4, -0.3, 11.6, 0.7, 0.06), shade, rays, star: `${star}Z` };
-  })();
 
   let press: ReturnType<typeof setTimeout> | null = null;
   const inspectOf = (slot: Slot) => ({

@@ -15,7 +15,8 @@ const browser = await launch();
 const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
 page.on("pageerror", (e) => console.error("pageerror", e.message));
 page.on("console", (m) => m.type() === "error" && console.error("console", m.text()));
-await page.goto(`${base}/practice?deck=orrery`);
+await page.addInitScript(() => localStorage.setItem("asterism:hook", "1"));
+await page.goto(`${base}/practice?deck=${arg("deck") ?? "orrery"}`);
 await page.waitForFunction(() => Reflect.has(window, "__asterism"));
 
 // Let the hint bot play both the moves and the prompts until enough turns have passed.

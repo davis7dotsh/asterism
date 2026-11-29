@@ -1,8 +1,14 @@
 import { Result } from "effect";
 import { applyAction, legalActions } from "./engine.ts";
 import {
+  cellIndex,
   connections,
   constellations,
+  cornerCells,
+  gapBetween,
+  inZone,
+  indexCell,
+  locate,
   longestPath,
   other,
   reachOf,
@@ -11,8 +17,16 @@ import {
 import { goalOf, goalProgress } from "./goals.ts";
 import { getCard } from "./cards.ts";
 import { previewInvoke } from "./preview.ts";
-import { randomInt } from "./rng.ts";
-import type { Action, EffectOp, GameState, PlayerView, Seat } from "./schema.ts";
+import { randomInt, seedFrom, shuffle } from "./rng.ts";
+import type {
+  Action,
+  CardEffect,
+  EffectOp,
+  GameState,
+  PlayerView,
+  Seat,
+  Target,
+} from "./schema.ts";
 import { stateFromView } from "./view.ts";
 
 /**
@@ -61,6 +75,27 @@ const shapedProgress = (state: GameState, seat: Seat) => {
     current = Math.max(current, reachableNow(state, seat, state.players[seat].pathBonus));
   const groups = constellations(state, seat);
   const sizes = groups.map((c) => c.cards.length).sort((a, b) => b - a);
+  if (goal.type === "corners") {
+    // Corners and size together: the best constellation's corners plus its cards toward `size`,
+    // so one step from winning is one corner or one card short.
+    const corners = cornerCells(state.config).map(
+      (c) => state.mats[seat][cellIndex(state.config, c)],
+    );
+    const held = (cards: ReadonlyArray<string>) =>
+      corners.filter((s) => s?.face === "up" && cards.includes(s.id)).length;
+    const total = goal.n + goal.size;
+    const best = Math.max(
+      0,
+      ...groups.map((c) => Math.min(goal.n, held(c.cards)) + Math.min(goal.size, c.cards.length)),
+    );
+    // Corners already held by separate constellations are corners in waiting.
+    const loose = corners.filter((s) => s?.face === "up" && s.owner === seat).length;
+    return {
+      ratio: Math.min(total, best + Math.min(0.9, 0.4 * loose)) / total,
+      current: best,
+      target: total,
+    };
+  }
   const partial = (() => {
     switch (goal.type) {
       case "constellationCount":
@@ -76,6 +111,15 @@ const shapedProgress = (state: GameState, seat: Seat) => {
       case "pathLength":
         // Cards in the biggest constellation beyond what its power reaches are a path in waiting.
         return 0.3 * Math.max(0, Math.min(sizes[0] ?? 0, target) - current);
+      case "constellationColumns": {
+        // Columns held outside the widest constellation are span in waiting.
+        const held = new Set(
+          state.mats[seat].flatMap((s, i) =>
+            s?.face === "up" ? [indexCell(state.config, i).x] : [],
+          ),
+        ).size;
+        return 0.45 * Math.max(0, held - current) + 0.15 * (sizes[1] ?? 0);
+      }
       case "sigils": {
         // Face-up sigil makers are sigils to come.
         const makers = state.mats[seat].filter(
@@ -106,6 +150,7 @@ const OP_VALUE: Record<EffectOp, number> = {
   draw: 1.5,
   search: 3,
   extraPlay: 5,
+  hexPlay: 3,
   extendPath: 2.5,
   move: 2,
   swap: 2,
@@ -127,6 +172,39 @@ const goalWeight = (state: GameState, seat: Seat, op: EffectOp) => {
   return 1;
 };
 
+/** Widest gap of empty cells any link into `card` crosses (what a leap onto it would be). */
+const widestLink = (state: GameState, seat: Seat, card: string) => {
+  const at = locate(state, card);
+  if (!at) return 0;
+  let best = 0;
+  for (const l of sightlines(state, seat)) {
+    if (!l.connected || l.from !== card || !l.hit) continue;
+    const to = locate(state, l.hit);
+    if (to) best = Math.max(best, gapBetween(state, seat, at.cell, to.cell));
+  }
+  return best;
+};
+
+/** How many cards a target could touch from `card`, for row, column and zone filters. */
+const lineCount = (state: GameState, seat: Seat, card: string, t: Target) => {
+  if (t.pick === "self") return 1;
+  const at = locate(state, card);
+  const mats = t.side === "own" ? [seat] : t.side === "enemy" ? [other(seat)] : [seat, other(seat)];
+  let n = 0;
+  for (const m of mats)
+    state.mats[m].forEach((s, i) => {
+      if (!s || (m !== seat && s.owner === seat)) return;
+      if (t.face && s.face !== t.face) return;
+      const cell = indexCell(state.config, i);
+      if (t.zone && !inZone(state.config, cell, t.zone)) return;
+      if (t.pick === "all" && (t.scope === "row" || t.scope === "column")) {
+        if (!at || (t.scope === "row" ? cell.y !== at.cell.y : cell.x !== at.cell.x)) return;
+      }
+      n++;
+    });
+  return n;
+};
+
 /** Rough value of one card's effects if invoked within a constellation of this reach. */
 const cardPotential = (
   state: GameState,
@@ -134,18 +212,29 @@ const cardPotential = (
   def: string,
   reversed: boolean,
   reach: number,
+  card?: string,
 ) => {
-  const card = getCard(def);
-  const effects = reversed && card.reversed ? card.reversed : card.effects;
+  const c = getCard(def);
+  const effects: ReadonlyArray<CardEffect> = reversed && c.reversed ? c.reversed : c.effects;
   let v = 0;
   for (const e of effects) {
-    if (e.when && reach < e.when.n) continue;
-    const n = "n" in e && typeof e.n === "object" ? (e.n.per === "before" ? reach - 1 : 2) : 1;
+    if (e.when?.if === "leap") {
+      if (!card || reach < 2 || widestLink(state, seat, card) < e.when.n) continue;
+    } else if (e.when && reach < e.when.n) continue;
+    let n = "n" in e && typeof e.n === "object" ? (e.n.per === "before" ? reach - 1 : 2) : 1;
+    const t = "target" in e ? e.target : null;
+    // Row, column and zone effects are worth what they can reach from where the card sits.
+    const lined = t?.pick === "all" && (t.scope === "row" || t.scope === "column");
+    if (card && t && t.pick !== "self" && (t.zone || lined)) {
+      const hits = lineCount(state, seat, card, t);
+      n *= t.pick === "one" ? Math.min(1, hits) : Math.min(3, hits);
+    }
     const wasted =
+      n === 0 ||
       (e.op === "flip" && e.to === "up" && !state.mats[seat].some((s) => s?.face === "down")) ||
-      ("target" in e &&
-        e.target.pick !== "self" &&
-        e.target.side === "enemy" &&
+      (t !== null &&
+        t.pick !== "self" &&
+        t.side === "enemy" &&
         state.mats[other(seat)].every((s) => !s));
     if (!wasted) v += OP_VALUE[e.op] * goalWeight(state, seat, e.op) * n;
   }
@@ -163,7 +252,7 @@ const invokePotential = (state: GameState, seat: Seat) => {
     const values = c.cards
       .map((id) => {
         const slot = state.mats[seat].find((s) => s?.id === id)!;
-        return cardPotential(state, seat, slot.def ?? "?", slot.reversed, reach);
+        return cardPotential(state, seat, slot.def ?? "?", slot.reversed, reach, id);
       })
       .sort((a, b) => b - a)
       .slice(0, reach);
@@ -185,6 +274,21 @@ const bonusValue = (state: GameState, seat: Seat) => {
   return 2.5 * gain;
 };
 
+/**
+ * What a face-down play onto the enemy mat (Cairn) is worth while unused: a wedge is worth most
+ * when one of their links crosses an empty cell it could be dropped into.
+ */
+const wedgeValue = (state: GameState, seat: Seat) => {
+  const foe = other(seat);
+  const cuttable = sightlines(state, foe).some((l) => {
+    if (!l.connected || !l.hit) return false;
+    const a = locate(state, l.from);
+    const b = locate(state, l.hit);
+    return !!a && !!b && gapBetween(state, foe, a.cell, b.cell) > 0;
+  });
+  return cuttable ? 2.5 : 0.5;
+};
+
 /** Static desirability of a board for `me`. */
 const evaluateWith = (threat: number) => (state: GameState, me: Seat) => {
   if (state.winner === me) return 1e6;
@@ -204,6 +308,7 @@ const evaluateWith = (threat: number) => (state: GameState, me: Seat) => {
     if (seat === state.active) {
       const p = state.players[seat];
       score += sign * (3.5 * Math.min(p.plays, p.hand.length) + bonusValue(state, seat));
+      if (p.hexPlays > 0 && p.hand.length > 0) score += sign * wedgeValue(state, seat);
     }
     score += sign * 1.2 * state.players[seat].hand.length;
   }
@@ -219,7 +324,14 @@ const pathScore = (state: GameState, seat: Seat, path: ReadonlyArray<string>) =>
     (sum, card) =>
       sum +
       card.effects.reduce(
-        (s, e) => s + (e.active ? OP_VALUE[e.op] * goalWeight(state, seat, e.op) : 0),
+        // A card flipping itself face down is a cost, not a gain.
+        (s, e) =>
+          s +
+          (!e.active
+            ? 0
+            : e.op === "flip" && e.text === "Flip this card face down"
+              ? -OP_VALUE.flip
+              : OP_VALUE[e.op] * goalWeight(state, seat, e.op)),
         0,
       ),
     path.length * 0.01,
@@ -315,10 +427,11 @@ export const createHeuristicBot = (options: HeuristicOptions = {}): Bot => {
       return [...new Set([...top, longest])].map((x) => x.action);
     });
 
-    const candidates = [
-      ...legal.filter((a) => a.type === "play" || a.type === "flip"),
-      ...keptInvokes,
-    ];
+    // Shuffled with the seed, so equal scores do not always fall to the first cell (a1).
+    const [candidates] = shuffle(
+      [...legal.filter((a) => a.type === "play" || a.type === "flip"), ...keptInvokes],
+      seedFrom(seed),
+    );
     const baseline = evalFor(state, me);
     const flipThreat = canFlipDown(state, other(me));
     const upBefore = faceUp(state, me);
@@ -340,7 +453,7 @@ export const createHeuristicBot = (options: HeuristicOptions = {}): Bot => {
         best = a;
       }
     }
-    return best ?? forcedPlay(state, me, legal, evalFor) ?? endTurn ?? legal[0]!;
+    return best ?? forcedPlay(state, me, candidates, evalFor) ?? endTurn ?? legal[0]!;
   };
 };
 

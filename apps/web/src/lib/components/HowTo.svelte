@@ -9,12 +9,16 @@
 
   const KEYS = [
     ["Click, or drag", "play a hand card onto a lit cell"],
+    ["A / D", "take the last / next card in your hand"],
     ["R / F", "play it reversed / face down"],
     ["Click your cards", "trace a path to invoke"],
     ["R", "invoke the traced path (or click the last card again)"],
     ["1 / 2 / 3", "their mat / both mats / yours"],
-    ["Tab", "another route"],
-    ["Esc", "cancel"],
+    ["F", "flip a face-down card you clicked (R: reversed)"],
+    ["W", "another route"],
+    ["Z", "one step back on the path"],
+    ["S", "skip a choice"],
+    ["Q", "cancel"],
     ["E", "end your turn"],
     ["Right-click", "read any card (long-press on touch)"],
   ] as const;

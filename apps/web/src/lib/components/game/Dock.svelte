@@ -89,7 +89,7 @@
       if (next.t === "extend")
         return {
           tone: "hint",
-          text: `Click: trace to here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, Tab for the next` : ""}`,
+          text: `Click: trace to here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, W for the next` : ""}`,
         };
       return { tone: "hint", text: "Click: start a new path here" };
     }
@@ -147,7 +147,7 @@
         <span class="from">{cardName(prompt.source)}</span>
       </span>
       {#if prompt.type !== "chooseDeckCard"}
-        <button type="button" class="ui-btn push" onclick={() => table.act({ type: "skip" })}>Skip</button>
+        <button type="button" class="ui-btn push" onclick={() => table.act({ type: "skip" })}>Skip <kbd>S</kbd></button>
       {/if}
     {:else if waiting !== null}
       <!-- Their choice: nothing of yours to show. -->
@@ -156,10 +156,10 @@
       {@const n = mode.path.length}
       <span class="what">
         <b>Invoke</b>
-        {#if g}<span class="from">power {g.power} · {n} of {g.reach}</span>{/if}
+        {#if g}<span class="from" title="Power {g.power}">{n} of {g.reach}</span>{/if}
       </span>
-      <button type="button" class="ui-btn push" title="Backspace" disabled={n < 2} onclick={() => table.undoStep()}>Undo</button>
-      <button type="button" class="ui-btn" title="Esc" onclick={() => table.cancel()}>Cancel</button>
+      <button type="button" class="ui-btn push" disabled={n < 2} onclick={() => table.undoStep()}>Undo <kbd>Z</kbd></button>
+      <button type="button" class="ui-btn" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
       <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>R</kbd></button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
@@ -179,8 +179,8 @@
         <button type="button" role="radio" aria-checked={!mode.reversed} class={{ on: !mode.reversed }} onclick={() => table.setPlacement("upright")}>Upright</button>
         <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if !compact}<kbd>R</kbd>{/if}</button>
       </div>
-      <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel</button>
-      <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>Enter</kbd></button>
+      <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
+      <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>F</kbd></button>
     {:else if me && table.myTurn}
       <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")} left</span>
       <span class={["count", { zero: tally.ready === 0 }]}>
@@ -190,6 +190,7 @@
         <span class={["count", { zero: me.flips === 0 }]}><b>{me.flips}</b>{plural(me.flips, "flip")}</span>
       {/if}
       {#if me.pathBonus > 0}<span class="count"><b>+{me.pathBonus}</b>path</span>{/if}
+      {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto their mat</span>{/if}
     {:else if seat === null}
       <button type="button" class="ui-btn" onclick={() => table.switchSide()}>Watch from {table.seatName(table.opponent())}'s side</button>
     {/if}

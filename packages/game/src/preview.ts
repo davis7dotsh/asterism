@@ -1,5 +1,5 @@
 import { getCard } from "./cards.ts";
-import { type Board, constellations, locate } from "./geometry.ts";
+import { type Board, constellations, gapBetween, locate, spanOf } from "./geometry.ts";
 import type { Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
 
 const WORDS = ["no", "one", "two", "three"];
@@ -19,9 +19,19 @@ const whose = (t: Target, showFaceUp = false, faceImplied = false) => {
       : t.face === "up" && showFaceUp
         ? "face-up "
         : "";
-  const kind = t.lesser ? "lesser " : "";
+  const kind = `${t.lesser ? "lesser " : ""}${t.zone ? `${t.zone} ` : ""}`;
   if (t.pick === "all") {
     if (t.scope === "constellation") return "every card in this constellation";
+    if (t.scope === "row" || t.scope === "column") {
+      const who =
+        t.side === "enemy"
+          ? `${face}${kind}enemy card`
+          : t.side === "own"
+            ? `of your ${face}${kind}cards`
+            : `${face}${kind}card`;
+      return `each ${who} in this ${t.scope}`;
+    }
+    if (t.zone && t.side === "own") return `each of your ${face}${kind}cards`;
     if (t.side === "own") return `all your ${face}${kind}cards`;
     if (t.side === "enemy") return `every ${face}${kind}enemy card`;
     return `every ${face}${kind}card`;
@@ -40,7 +50,11 @@ const amountText = (a: Amount, resolved: number | null, word: string) =>
       ? plural(a, word)
       : a.per === "before"
         ? `a ${word} for each card before it on the path`
-        : `a ${word} per ${title(a.tag)} card in this constellation`;
+        : a.per === "columnsSpanned"
+          ? `a ${word} per column this constellation spans`
+          : a.per === "rowsSpanned"
+            ? `a ${word} per row this constellation spans`
+            : `a ${word} per ${title(a.tag)} card in this constellation`;
 
 const within = (t: Target) =>
   t.pick === "self" || t.side === "any"
@@ -63,7 +77,13 @@ export const describeEffect = (e: CardEffect, resolved: number | null = null) =>
       return `The next path you invoke may be ${n} card${n === 1 ? "" : "s"} longer`;
     }
     case "move":
-      return `Move ${whose(e.target)} ${within(e.target)}`;
+      return e.slide
+        ? `Slide ${whose(e.target)} to the far end of its row or column`
+        : `Move ${whose(e.target)} ${within(e.target)}`;
+    case "hexPlay": {
+      const n = resolved ?? e.n;
+      return `Play ${n === 1 ? "a card" : `${count(n)} cards`} face down on the enemy mat`;
+    }
     case "swap":
       return `Swap two ${e.side === "enemy" ? "enemy cards" : e.side === "own" ? "of your cards" : "cards on one mat"}`;
     case "rotate":
@@ -118,6 +138,12 @@ export const previewInvoke = (
     (group?.cards ?? []).filter((id) =>
       getCard(slotOf(id)?.def ?? null).tags.some((t) => t === tag),
     ).length;
+  const cells = path.map((id) => locate(board, id)?.cell ?? null);
+  const gapAt = (i: number) => {
+    const a = cells[i - 1];
+    const b = cells[i];
+    return i > 0 && a && b ? gapBetween(board, seat, a, b) : 0;
+  };
   const resolving =
     board.config.resolution === "path"
       ? path.map((card, index) => ({ card, index, boost: 0 }))
@@ -137,7 +163,9 @@ export const previewInvoke = (
           ? true
           : e.when.if === "pathPosition"
             ? index + 1 >= e.when.n
-            : index === len - 1 && len >= e.when.n;
+            : e.when.if === "leap"
+              ? index > 0 && gapAt(index) >= e.when.n
+              : index === len - 1 && len >= e.when.n;
         const amount = "n" in e ? e.n : null;
         const resolved =
           amount === null
@@ -146,7 +174,11 @@ export const previewInvoke = (
               ? amount + Math.floor(boost / 2)
               : amount.per === "before"
                 ? index
-                : tagCount(amount.tag);
+                : amount.per === "columnsSpanned"
+                  ? spanOf(board, seat, group?.cards ?? []).columns
+                  : amount.per === "rowsSpanned"
+                    ? spanOf(board, seat, group?.cards ?? []).rows
+                    : tagCount(amount.tag);
         return { op: e.op, kind: e.kind, text: describeEffect(e, resolved), active };
       }),
     };

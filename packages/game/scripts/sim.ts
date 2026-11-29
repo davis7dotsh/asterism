@@ -67,6 +67,20 @@ const gwSwaps = new Map(
     .filter(Boolean)
     .map((p) => p.split("=") as [string, string]),
 );
+// --goals grand-orrery=11,four-winds=4x9 overrides Great Work targets (`n`, or `n`x`size`) for tuning.
+for (const pair of (flag("goals") ?? "").split(",").filter(Boolean)) {
+  const [id, v = ""] = pair.split("=");
+  const def = CARDS[id ?? ""];
+  if (!def?.goal) throw new Error(`no Great Work ${id}`);
+  const [n, size] = v.split("x");
+  Object.assign(def, {
+    goal: {
+      ...def.goal,
+      n: Number(n),
+      ...(size && "size" in def.goal ? { size: Number(size) } : {}),
+    },
+  });
+}
 const decks = PRESET_DECKS.filter((d) => !deckFilter || deckFilter.includes(d.id)).map((d) =>
   gwSwaps.has(d.id) ? { ...d, greatWork: gwSwaps.get(d.id)! } : d,
 );
@@ -175,6 +189,7 @@ if (args.includes("--sweep")) {
 const wins = new Map<string, { w: number; l: number; d: number }>();
 const finalProgress = new Map<string, number[]>();
 const fastest = new Map<string, number>();
+const winTurns = new Map<string, number[]>();
 const pairWins = new Map<string, number>();
 const usage = new Map<
   string,
@@ -182,6 +197,8 @@ const usage = new Map<
 >();
 const opCount = new Map<string, number>();
 let totalTurns = 0;
+// Space: plays onto the enemy mat, own plays in the first row, and invoke steps by cells crossed.
+const space = { enemyPlays: 0, plays: 0, firstRow: 0, steps: 0, leaps: 0 };
 let capped = 0;
 let stalled = 0;
 let total = 0;
@@ -227,6 +244,7 @@ for (const a of decks)
       if (typeof out.state.winner === "number") {
         const id = (out.state.winner === 0 ? a : b).id;
         fastest.set(id, Math.min(fastest.get(id) ?? 99, perPlayer));
+        winTurns.set(id, [...(winTurns.get(id) ?? []), perPlayer]);
       }
       if (out.state.winner === 0)
         pairWins.set(`${a.id}>${b.id}`, (pairWins.get(`${a.id}>${b.id}`) ?? 0) + 1);
@@ -234,8 +252,23 @@ for (const a of decks)
         pairWins.set(`${b.id}>${a.id}`, (pairWins.get(`${b.id}>${a.id}`) ?? 0) + 1);
       const defOf = (id: string) => out.state.cards[id]?.def ?? "?";
       for (const e of out.events) {
-        if (e.type === "played") use(defOf(e.card)).played++;
-        if (e.type === "invoked") for (const id of e.path) use(defOf(id)).onPath++;
+        if (e.type === "played") {
+          use(defOf(e.card)).played++;
+          if (e.mat !== e.seat) space.enemyPlays++;
+          else {
+            space.plays++;
+            if (e.cell.y === 0) space.firstRow++;
+          }
+        }
+        if (e.type === "invoked") {
+          for (const id of e.path) use(defOf(id)).onPath++;
+          for (let i = 1; i < e.cells.length; i++) {
+            space.steps++;
+            const a = e.cells[i - 1]!;
+            const b = e.cells[i]!;
+            if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) >= 3) space.leaps++;
+          }
+        }
         if (e.type === "effect") {
           use(e.def).resolved++;
           opCount.set(e.op, (opCount.get(e.op) ?? 0) + 1);
@@ -245,19 +278,23 @@ for (const a of decks)
     }
   }
 
+const median = (xs: ReadonlyArray<number>) =>
+  xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]! : "-";
 const pct = (n: number, d: number) => `${((100 * n) / Math.max(1, d)).toFixed(0)}%`.padStart(4);
 lengths.sort((x, y) => x - y);
 console.log(
   `\n${total} games, ${games} per ordered pairing, bot=${flag("bot") ?? "heuristic"}, ${((performance.now() - started) / 1000).toFixed(1)}s`,
 );
 console.log(`rules: ${JSON.stringify(rules)}\n`);
-console.log("deck            win  loss draw   win%   progress when not winning   fastest win");
+console.log(
+  "deck            win  loss draw   win%   progress when not winning   fastest win  median win",
+);
 for (const d of decks) {
   const r = wins.get(d.id)!;
   const fp = finalProgress.get(d.id) ?? [];
   const avg = fp.reduce((x, y) => x + y, 0) / Math.max(1, fp.length);
   console.log(
-    `${d.id.padEnd(14)} ${String(r.w).padStart(4)} ${String(r.l).padStart(5)} ${String(r.d).padStart(4)}   ${pct(r.w, r.w + r.l + r.d)}   ${pct(Math.round(avg * 100), 100)}   ${String(fastest.get(d.id) ?? "-").padStart(27)}`,
+    `${d.id.padEnd(14)} ${String(r.w).padStart(4)} ${String(r.l).padStart(5)} ${String(r.d).padStart(4)}   ${pct(r.w, r.w + r.l + r.d)}   ${pct(Math.round(avg * 100), 100)}   ${String(fastest.get(d.id) ?? "-").padStart(27)}  ${String(median(winTurns.get(d.id) ?? [])).padStart(10)}`,
   );
 }
 console.log("\nhead to head (row beats column, both seats):");
@@ -278,6 +315,9 @@ console.log(
 );
 console.log(
   `turn cap draws: ${pct(capped, total)}   stalls: ${stalled}   first player wins: ${pct(seatZeroWins, total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "heuristic"} vs P2 ${flag("vs")})` : ""}`,
+);
+console.log(
+  `space: ${(space.enemyPlays / total).toFixed(2)} plays onto the enemy mat/game, ${pct(space.firstRow, space.plays)} of own plays in row 1, ${pct(space.leaps, space.steps)} of invoke steps cross 2+ cells`,
 );
 console.log("\neffect resolutions by op:");
 console.log(
