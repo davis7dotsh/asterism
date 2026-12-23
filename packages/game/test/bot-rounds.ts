@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { Result } from "effect";
 import {
   DEFAULT_RULES,
@@ -11,11 +11,16 @@ import {
   viewFor,
 } from "../src/index.ts";
 
-describe("heuristic bot", () => {
-  test("never ends a turn with a play left, a card in hand and an empty cell, for every preset", () => {
+/**
+ * The bot never ends a turn with a play left, a card in hand and an empty cell. Each round plays
+ * every preset once in both seats against its own set of opponents. One file per round, so the
+ * runner spreads them over processes.
+ */
+export const neverPasses = (round: number) =>
+  test(`heuristic bot never wastes a play, round ${round + 1}`, () => {
     const n = PRESET_DECKS.length;
     const passes: string[] = [];
-    for (let g = 0; g < n * 3; g++) {
+    for (let g = round * n; g < (round + 1) * n; g++) {
       // Every preset plays both seats, against a rotating opponent.
       const a = PRESET_DECKS[g % n]!;
       const b = PRESET_DECKS[(g + 1 + Math.floor(g / n)) % n]!;
@@ -37,4 +42,3 @@ describe("heuristic bot", () => {
     }
     expect(passes).toEqual([]);
   }, 180_000);
-});

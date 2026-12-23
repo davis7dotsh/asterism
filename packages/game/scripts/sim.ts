@@ -7,7 +7,14 @@
  *   vp run sim -- --rules resolution=end,cols=6,rows=4
  *   vp run sim -- --gw orrery=pilgrims-road,choir=sealed-vault
  *   vp run sim -- --sweep --games 6      # one summary row per mat preset and rules variant
+ *
+ * Games are dealt out to `--jobs` processes (default 8, or SIM_JOBS). Results depend only on the
+ * seeds, never on the number of jobs.
  */
+import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Result } from "effect";
 import {
   type Action,
@@ -90,6 +97,8 @@ type Outcome = {
   events: GameEvent[];
   steps: number;
   stalled: boolean;
+  /** Times the player nearer their Great Work changed. */
+  leadChanges: number;
 };
 
 const MAX_STEPS = 4000;
@@ -100,6 +109,8 @@ const play = (a: PresetDeck, b: PresetDeck, seed: string, config = rules): Outco
   let state = created.success;
   const events: GameEvent[] = [];
   let steps = 0;
+  let leader: number | null = null;
+  let leadChanges = 0;
   while (state.winner === null && steps < MAX_STEPS) {
     const seat = actingSeat(state)!;
     const legal = legalActions(state, seat);
@@ -114,8 +125,15 @@ const play = (a: PresetDeck, b: PresetDeck, seed: string, config = rules): Outco
     state = r.success.state;
     events.push(...r.success.events);
     steps++;
+    if (action.type === "endTurn") {
+      const [p, q] = [goalProgress(state, 0), goalProgress(state, 1)];
+      const d = p.current / p.target - q.current / q.target;
+      const ahead: number | null = d > 0.001 ? 0 : d < -0.001 ? 1 : leader;
+      if (leader !== null && ahead !== leader) leadChanges++;
+      leader = ahead;
+    }
   }
-  return { state, events, steps, stalled: state.winner === null };
+  return { state, events, steps, stalled: state.winner === null, leadChanges };
 };
 
 if (logSeed !== undefined) {
@@ -145,156 +163,241 @@ const SWEEP: ReadonlyArray<[string, Partial<RulesConfig>]> = [
   ["sigilCap=0 (none)", { sigilCap: 0 }],
 ];
 
-if (args.includes("--sweep")) {
-  const pad = (s: string, n: number) => s.padEnd(n);
-  console.log(
-    `${pad("variant", 22)}${decks.map((d) => d.id.slice(0, 8).padStart(9)).join("")}   turns med p10 p90  draws  P1 wins`,
-  );
-  for (const [label, overrides] of SWEEP) {
-    const r = makeRules({ ...rules, ...overrides });
-    const w = new Map<string, number>();
-    const n = new Map<string, number>();
-    const lens: number[] = [];
-    let draws = 0;
-    let first = 0;
-    let count = 0;
-    for (const a of decks)
-      for (const b of decks) {
-        if (a === b) continue;
-        for (let g = 0; g < games; g++) {
-          const out = play(a, b, `${a.id}-${b.id}-${g}`, r);
-          count++;
-          lens.push(Math.ceil(out.state.turn / 2));
-          if (out.state.winner === "draw" || out.stalled) draws++;
-          if (out.state.winner === 0) first++;
-          for (const [deck, seat] of [
-            [a, 0],
-            [b, 1],
-          ] as const) {
-            n.set(deck.id, (n.get(deck.id) ?? 0) + 1);
-            if (out.state.winner === seat) w.set(deck.id, (w.get(deck.id) ?? 0) + 1);
-          }
-        }
+// ---------------------------------------------------------------------------
+// Tallies: plain JSON, so worker processes can send theirs back to be added up.
+// ---------------------------------------------------------------------------
+
+type DeckTally = { w: number; l: number; d: number; winTurns: number[]; shortBy: number[] };
+type CardTally = {
+  played: number;
+  onPath: number;
+  resolved: number;
+  skipped: number;
+  /** Games in which its owner played it, and how many of those the owner won. */
+  games: number;
+  wins: number;
+};
+type Tally = {
+  total: number;
+  firstWins: number;
+  draws: number;
+  stalls: number;
+  lengths: number[];
+  leadChanges: number;
+  /** Progress of the loser when the game ended, 0 to 1. */
+  loser: number[];
+  enemyPlays: number;
+  plays: number;
+  firstRow: number;
+  steps: number;
+  leaps: number;
+  invokes: number;
+  decks: Record<string, DeckTally>;
+  pairs: Record<string, number>;
+  cards: Record<string, CardTally>;
+  ops: Record<string, number>;
+};
+
+const emptyTally = (): Tally => ({
+  total: 0,
+  firstWins: 0,
+  draws: 0,
+  stalls: 0,
+  lengths: [],
+  leadChanges: 0,
+  loser: [],
+  enemyPlays: 0,
+  plays: 0,
+  firstRow: 0,
+  steps: 0,
+  leaps: 0,
+  invokes: 0,
+  decks: {},
+  pairs: {},
+  cards: {},
+  ops: {},
+});
+
+const record = (t: Tally, a: PresetDeck, b: PresetDeck, out: Outcome) => {
+  const { state, events } = out;
+  const perPlayer = Math.ceil(state.turn / 2);
+  const winner = typeof state.winner === "number" ? state.winner : null;
+  t.total++;
+  t.lengths.push(perPlayer);
+  t.leadChanges += out.leadChanges;
+  if (out.stalled) t.stalls++;
+  if (state.winner === "draw") t.draws++;
+  if (winner === 0) t.firstWins++;
+  for (const [deck, seat] of [
+    [a, 0],
+    [b, 1],
+  ] as const) {
+    const rec = (t.decks[deck.id] ??= { w: 0, l: 0, d: 0, winTurns: [], shortBy: [] });
+    if (winner === seat) {
+      rec.w++;
+      rec.winTurns.push(perPlayer);
+      const foe = seat === 0 ? b : a;
+      t.pairs[`${deck.id}>${foe.id}`] = (t.pairs[`${deck.id}>${foe.id}`] ?? 0) + 1;
+      continue;
+    }
+    const prog = goalProgress(state, seat);
+    rec.shortBy.push(prog.current / prog.target);
+    if (winner === null) rec.d++;
+    else {
+      rec.l++;
+      t.loser.push(prog.current / prog.target);
+    }
+  }
+  const use = (def: string) =>
+    (t.cards[def] ??= { played: 0, onPath: 0, resolved: 0, skipped: 0, games: 0, wins: 0 });
+  const seen = new Set<string>();
+  for (const e of events) {
+    if (e.type === "played") {
+      const card = state.cards[e.card]!;
+      const u = use(card.def);
+      u.played++;
+      if (!seen.has(e.card)) {
+        seen.add(e.card);
+        u.games++;
+        if (winner === card.owner) u.wins++;
       }
-    lens.sort((x, y) => x - y);
-    const avg = lens.reduce((x, y) => x + y, 0) / lens.length;
-    const q = (p: number) => lens[Math.floor(lens.length * p)]!;
+      if (e.mat !== e.seat) t.enemyPlays++;
+      else {
+        t.plays++;
+        if (e.cell.y === 0) t.firstRow++;
+      }
+    }
+    if (e.type === "invoked") {
+      t.invokes++;
+      for (const id of e.path) use(state.cards[id]?.def ?? "?").onPath++;
+      for (let i = 1; i < e.cells.length; i++) {
+        t.steps++;
+        const from = e.cells[i - 1]!;
+        const to = e.cells[i]!;
+        if (Math.abs(from.x - to.x) + Math.abs(from.y - to.y) >= 3) t.leaps++;
+      }
+    }
+    if (e.type === "effect") {
+      use(e.def).resolved++;
+      t.ops[e.op] = (t.ops[e.op] ?? 0) + 1;
+    }
+    if (e.type === "skipped") use(e.def).skipped++;
+  }
+};
+
+/** Add `b` into `a`: numbers sum, lists join, records merge key by key. */
+const merge = <T>(a: T, b: T): T => {
+  if (typeof a === "number" && typeof b === "number") return (a + b) as T;
+  if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b] as T;
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const out = { ...a } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(b)) out[k] = k in out ? merge(out[k], v) : v;
+    return out as T;
+  }
+  return b;
+};
+
+type Job = { a: PresetDeck; b: PresetDeck; seed: string; config: RulesConfig; variant: string };
+
+// --focus vault: only pairings that include that deck (quick tuning of one deck).
+const focus = flag("focus");
+const pairings = decks.flatMap((a) =>
+  decks.flatMap((b) => {
+    if (a === b && decks.length > 1) return [];
+    if (focus && a.id !== focus && b.id !== focus) return [];
+    return [[a, b] as const];
+  }),
+);
+const variants: ReadonlyArray<readonly [string, RulesConfig]> = args.includes("--sweep")
+  ? SWEEP.map(([label, o]) => [label, makeRules({ ...rules, ...o })] as const)
+  : [["base", rules]];
+const jobs = variants.flatMap(([variant, config]) =>
+  pairings.flatMap(([a, b]) =>
+    Array.from({ length: games }, (_, g): Job => ({
+      a,
+      b,
+      seed: `${a.id}-${b.id}-${g}`,
+      config,
+      variant,
+    })),
+  ),
+);
+
+const runJobs = (list: ReadonlyArray<Job>) => {
+  const out: Record<string, Tally> = {};
+  for (const j of list)
+    record((out[j.variant] ??= emptyTally()), j.a, j.b, play(j.a, j.b, j.seed, j.config));
+  return out;
+};
+
+// --shard i/n: a worker. Plays every n-th game and prints its tallies as JSON.
+const shard = flag("shard");
+if (shard) {
+  const [i, n] = shard.split("/").map(Number) as [number, number];
+  writeFileSync(1, JSON.stringify(runJobs(jobs.filter((_, k) => k % n === i))));
+  process.exit(0);
+}
+
+const started = performance.now();
+const workers = Math.min(
+  jobs.length,
+  Math.max(1, Number(flag("jobs") ?? process.env.SIM_JOBS ?? 8)),
+);
+const parts =
+  workers === 1
+    ? [runJobs(jobs)]
+    : await Promise.all(
+        Array.from({ length: workers }, async (_, i) => {
+          const { stdout } = await promisify(execFile)(
+            process.execPath,
+            [fileURLToPath(import.meta.url), ...args, "--shard", `${i}/${workers}`],
+            { maxBuffer: 1 << 28 },
+          );
+          return JSON.parse(stdout) as Record<string, Tally>;
+        }),
+      );
+const tallies = parts.reduce((a, b) => merge(a, b));
+
+const mean = (xs: ReadonlyArray<number>) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+const quantile = (xs: ReadonlyArray<number>, p: number) =>
+  xs.length ? xs.toSorted((a, b) => a - b)[Math.floor(xs.length * p)]! : NaN;
+const pct = (n: number, d: number) => `${((100 * n) / Math.max(1, d)).toFixed(0)}%`;
+const winRate = (t: Tally, id: string) => {
+  const r = t.decks[id] ?? { w: 0, l: 0, d: 0 };
+  return pct(r.w, r.w + r.l + r.d);
+};
+const took = `${((performance.now() - started) / 1000).toFixed(1)}s, ${workers} jobs`;
+
+if (args.includes("--sweep")) {
+  console.log(
+    `${"variant".padEnd(22)}${decks.map((d) => d.id.slice(0, 8).padStart(9)).join("")}   turns med p10 p90  draws  P1 wins   (${took})`,
+  );
+  for (const [label] of variants) {
+    const t = tallies[label] ?? emptyTally();
     console.log(
-      `${pad(label, 22)}${decks.map((d) => `${Math.round((100 * (w.get(d.id) ?? 0)) / (n.get(d.id) ?? 1))}%`.padStart(9)).join("")}   ${avg.toFixed(1).padStart(5)} ${String(q(0.5)).padStart(3)} ${String(q(0.1)).padStart(3)} ${String(q(0.9)).padStart(3)}  ${`${Math.round((100 * draws) / count)}%`.padStart(5)}  ${`${Math.round((100 * first) / count)}%`.padStart(7)}`,
+      `${label.padEnd(22)}${decks.map((d) => winRate(t, d.id).padStart(9)).join("")}   ${mean(t.lengths).toFixed(1).padStart(5)} ${[0.5, 0.1, 0.9].map((p) => String(quantile(t.lengths, p)).padStart(3)).join(" ")}  ${pct(t.draws, t.total).padStart(5)}  ${pct(t.firstWins, t.total).padStart(7)}`,
     );
   }
   process.exit(0);
 }
 
-const wins = new Map<string, { w: number; l: number; d: number }>();
-const finalProgress = new Map<string, number[]>();
-const fastest = new Map<string, number>();
-const winTurns = new Map<string, number[]>();
-const pairWins = new Map<string, number>();
-const usage = new Map<
-  string,
-  { played: number; resolved: number; skipped: number; onPath: number }
->();
-const opCount = new Map<string, number>();
-let totalTurns = 0;
-// Space: plays onto the enemy mat, own plays in the first row, and invoke steps by cells crossed.
-const space = { enemyPlays: 0, plays: 0, firstRow: 0, steps: 0, leaps: 0 };
-let capped = 0;
-let stalled = 0;
-let total = 0;
-let seatZeroWins = 0;
-const lengths: number[] = [];
-const started = performance.now();
-
-const use = (def: string) => {
-  const u = usage.get(def) ?? { played: 0, resolved: 0, skipped: 0, onPath: 0 };
-  usage.set(def, u);
-  return u;
-};
-
-// --focus vault: only pairings that include that deck (quick tuning of one deck).
-const focus = flag("focus");
-for (const a of decks)
-  for (const b of decks) {
-    if (a === b && decks.length > 1) continue;
-    if (focus && a.id !== focus && b.id !== focus) continue;
-    for (let g = 0; g < games; g++) {
-      const out = play(a, b, `${a.id}-${b.id}-${g}`);
-      total++;
-      const perPlayer = Math.ceil(out.state.turn / 2);
-      totalTurns += perPlayer;
-      lengths.push(perPlayer);
-      if (out.stalled) stalled++;
-      if (out.state.winner === "draw") capped++;
-      if (out.state.winner === 0) seatZeroWins++;
-      for (const [deck, seat] of [
-        [a, 0],
-        [b, 1],
-      ] as const) {
-        const rec = wins.get(deck.id) ?? { w: 0, l: 0, d: 0 };
-        const prog = goalProgress(out.state, seat);
-        const list = finalProgress.get(deck.id) ?? [];
-        if (out.state.winner !== seat) list.push(prog.current / prog.target);
-        finalProgress.set(deck.id, list);
-        if (out.state.winner === seat) rec.w++;
-        else if (out.state.winner === 1 - seat) rec.l++;
-        else rec.d++;
-        wins.set(deck.id, rec);
-      }
-      if (typeof out.state.winner === "number") {
-        const id = (out.state.winner === 0 ? a : b).id;
-        fastest.set(id, Math.min(fastest.get(id) ?? 99, perPlayer));
-        winTurns.set(id, [...(winTurns.get(id) ?? []), perPlayer]);
-      }
-      if (out.state.winner === 0)
-        pairWins.set(`${a.id}>${b.id}`, (pairWins.get(`${a.id}>${b.id}`) ?? 0) + 1);
-      if (out.state.winner === 1)
-        pairWins.set(`${b.id}>${a.id}`, (pairWins.get(`${b.id}>${a.id}`) ?? 0) + 1);
-      const defOf = (id: string) => out.state.cards[id]?.def ?? "?";
-      for (const e of out.events) {
-        if (e.type === "played") {
-          use(defOf(e.card)).played++;
-          if (e.mat !== e.seat) space.enemyPlays++;
-          else {
-            space.plays++;
-            if (e.cell.y === 0) space.firstRow++;
-          }
-        }
-        if (e.type === "invoked") {
-          for (const id of e.path) use(defOf(id)).onPath++;
-          for (let i = 1; i < e.cells.length; i++) {
-            space.steps++;
-            const a = e.cells[i - 1]!;
-            const b = e.cells[i]!;
-            if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) >= 3) space.leaps++;
-          }
-        }
-        if (e.type === "effect") {
-          use(e.def).resolved++;
-          opCount.set(e.op, (opCount.get(e.op) ?? 0) + 1);
-        }
-        if (e.type === "skipped") use(e.def).skipped++;
-      }
-    }
-  }
-
-const median = (xs: ReadonlyArray<number>) =>
-  xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]! : "-";
-const pct = (n: number, d: number) => `${((100 * n) / Math.max(1, d)).toFixed(0)}%`.padStart(4);
-lengths.sort((x, y) => x - y);
+const t = tallies["base"] ?? emptyTally();
+if (args.includes("--json")) {
+  console.log(JSON.stringify(t));
+  process.exit(0);
+}
 console.log(
-  `\n${total} games, ${games} per ordered pairing, bot=${flag("bot") ?? "heuristic"}, ${((performance.now() - started) / 1000).toFixed(1)}s`,
+  `\n${t.total} games, ${games} per ordered pairing, bot=${flag("bot") ?? "heuristic"}, ${took}`,
 );
 console.log(`rules: ${JSON.stringify(rules)}\n`);
 console.log(
   "deck            win  loss draw   win%   progress when not winning   fastest win  median win",
 );
 for (const d of decks) {
-  const r = wins.get(d.id)!;
-  const fp = finalProgress.get(d.id) ?? [];
-  const avg = fp.reduce((x, y) => x + y, 0) / Math.max(1, fp.length);
+  const r = t.decks[d.id];
+  if (!r) continue;
   console.log(
-    `${d.id.padEnd(14)} ${String(r.w).padStart(4)} ${String(r.l).padStart(5)} ${String(r.d).padStart(4)}   ${pct(r.w, r.w + r.l + r.d)}   ${pct(Math.round(avg * 100), 100)}   ${String(fastest.get(d.id) ?? "-").padStart(27)}  ${String(median(winTurns.get(d.id) ?? [])).padStart(10)}`,
+    `${d.id.padEnd(14)} ${String(r.w).padStart(4)} ${String(r.l).padStart(5)} ${String(r.d).padStart(4)}   ${winRate(t, d.id).padStart(4)}   ${pct(mean(r.shortBy), 1).padStart(4)}   ${String(r.winTurns.length ? Math.min(...r.winTurns) : "-").padStart(27)}  ${String(quantile(r.winTurns, 0.5)).padStart(10)}`,
   );
 }
 console.log("\nhead to head (row beats column, both seats):");
@@ -303,38 +406,52 @@ for (const a of decks)
   console.log(
     a.id.padEnd(14) +
       decks
-        .map((b) =>
-          a === b
-            ? "-".padStart(10)
-            : pct(pairWins.get(`${a.id}>${b.id}`) ?? 0, games * 2).padStart(10),
-        )
+        .map((b) => (a === b ? "-" : pct(t.pairs[`${a.id}>${b.id}`] ?? 0, games * 2)).padStart(10))
         .join(""),
   );
 console.log(
-  `\nturns per player: avg ${(totalTurns / total).toFixed(1)}, min ${lengths[0]}, median ${lengths[Math.floor(lengths.length / 2)]}, p10 ${lengths[Math.floor(lengths.length * 0.1)]}, p90 ${lengths[Math.floor(lengths.length * 0.9)]}`,
+  `\nturns per player: avg ${mean(t.lengths).toFixed(1)}, min ${Math.min(...t.lengths)}, median ${quantile(t.lengths, 0.5)}, p10 ${quantile(t.lengths, 0.1)}, p90 ${quantile(t.lengths, 0.9)}`,
 );
 console.log(
-  `turn cap draws: ${pct(capped, total)}   stalls: ${stalled}   first player wins: ${pct(seatZeroWins, total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "heuristic"} vs P2 ${flag("vs")})` : ""}`,
+  `turn cap draws: ${pct(t.draws, t.total)}   stalls: ${t.stalls}   first player wins: ${pct(t.firstWins, t.total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "heuristic"} vs P2 ${flag("vs")})` : ""}`,
 );
 console.log(
-  `space: ${(space.enemyPlays / total).toFixed(2)} plays onto the enemy mat/game, ${pct(space.firstRow, space.plays)} of own plays in row 1, ${pct(space.leaps, space.steps)} of invoke steps cross 2+ cells`,
+  `drama: ${(t.leadChanges / t.total).toFixed(1)} lead changes/game, loser at ${pct(mean(t.loser), 1)} of their goal, ${pct(t.loser.filter((x) => x >= 0.75).length, t.loser.length)} of games lost at 75%+`,
+);
+console.log(
+  `invokes: ${(t.invokes / t.total).toFixed(1)}/game, ${((t.steps + t.invokes) / Math.max(1, t.invokes)).toFixed(2)} cards per path`,
+);
+console.log(
+  `space: ${(t.enemyPlays / t.total).toFixed(2)} plays onto the enemy mat/game, ${pct(t.firstRow, t.plays)} of own plays in row 1, ${pct(t.leaps, t.steps)} of invoke steps cross 2+ cells`,
 );
 console.log("\neffect resolutions by op:");
 console.log(
-  [...opCount.entries()]
+  Object.entries(t.ops)
     .sort((x, y) => y[1] - x[1])
-    .map(([op, n]) => `${op} ${(n / total).toFixed(2)}/game`)
+    .map(([op, n]) => `${op} ${(n / t.total).toFixed(2)}/game`)
     .join(", "),
 );
-console.log("\ncard usage per game it could appear in (played / on a path / resolved / skipped):");
+console.log(
+  "\ncard usage per game it could appear in (played / on a path / resolved / skipped / its owner's wins when played, against their deck's win rate):",
+);
 for (const def of CARD_LIST) {
   if (def.type === "greatWork") continue;
-  const inDecks = decks.filter((d) => d.cards.includes(def.id)).length;
-  if (inDecks === 0) continue;
-  const u = usage.get(def.id) ?? { played: 0, resolved: 0, skipped: 0, onPath: 0 };
-  const appearances = (total * (2 * inDecks)) / decks.length;
-  const f = (n: number) => (n / appearances).toFixed(2).padStart(5);
+  const holders = decks.filter((d) => d.cards.includes(def.id));
+  if (holders.length === 0) continue;
+  const u = t.cards[def.id] ?? {
+    played: 0,
+    resolved: 0,
+    skipped: 0,
+    onPath: 0,
+    games: 0,
+    wins: 0,
+  };
+  const recs = holders.flatMap((d) => t.decks[d.id] ?? []);
+  const appearances = recs.reduce((n, r) => n + r.w + r.l + r.d, 0);
+  const expected = recs.reduce((n, r) => n + r.w, 0) / Math.max(1, appearances);
+  const lift = u.games ? 100 * (u.wins / u.games - expected) : 0;
+  const f = (n: number) => (n / Math.max(1, appearances)).toFixed(2).padStart(5);
   console.log(
-    `${(CARDS[def.id]!.name + (def.suit ? ` (${def.suit})` : "")).padEnd(26)} ${f(u.played)} ${f(u.onPath)} ${f(u.resolved)} ${f(u.skipped)}`,
+    `${(CARDS[def.id]!.name + (def.suit ? ` (${def.suit})` : "")).padEnd(26)} ${f(u.played)} ${f(u.onPath)} ${f(u.resolved)} ${f(u.skipped)}   ${pct(u.wins, u.games).padStart(4)} ${`${lift >= 0 ? "+" : ""}${lift.toFixed(0)}`.padStart(4)}`,
   );
 }

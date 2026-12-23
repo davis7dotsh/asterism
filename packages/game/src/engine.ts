@@ -13,6 +13,7 @@ import {
   other,
   pathsFrom,
   reachOf,
+  settle,
   slideCells,
   spanOf,
 } from "./geometry.ts";
@@ -158,6 +159,7 @@ export const createGame = (
   const ctx: Ctx = { d, ev: [] };
   for (const seat of [0, 1] as const) drawCards(ctx, seat, config.openingHand);
   startTurn(ctx, 0, config.firstPlayerDraws);
+  settle(d.mats);
   return Result.succeed<GameState>(d);
 };
 
@@ -887,6 +889,7 @@ export const applyAction = (state: GameState, seat: Seat, action: Action) => {
     if (problem) return problem;
   }
   runQueue(ctx);
+  settle(d.mats, state.mats);
   checkWin(ctx);
   return Result.succeed({ state: d as GameState, events: ev });
 };

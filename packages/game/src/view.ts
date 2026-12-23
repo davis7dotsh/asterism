@@ -1,4 +1,4 @@
-import { constellations, reachOf } from "./geometry.ts";
+import { constellations, reachOf, settle } from "./geometry.ts";
 import { goalProgress } from "./goals.ts";
 import type {
   CardId,
@@ -88,6 +88,7 @@ export const eventsFor = (events: ReadonlyArray<GameEvent>, seat: Seat): Readonl
  */
 export const stateFromView = (view: PlayerView, seed = 0): GameState => {
   const me = view.seat;
+  settle(view.mats);
   const cards: Record<CardId, { def: string; owner: Seat }> = {};
   const hidden = (owner: Seat, zone: string, n: number) =>
     Array.from({ length: n }, (_, i) => {

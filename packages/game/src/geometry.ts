@@ -12,6 +12,44 @@ export type BoardWithBonus = Board & {
   readonly players: readonly [{ readonly pathBonus: number }, { readonly pathBonus: number }];
 };
 
+/**
+ * Mats that will never change again (a finished state's, or a view's). Their links and groups are
+ * worked out once and kept. The engine's drafts are not settled, so they are always read afresh.
+ */
+type Settled = {
+  lines?: ReadonlyArray<Sightline>;
+  adj?: Adjacency;
+  groups?: ReadonlyArray<Group>;
+  power?: MatPower;
+};
+const settled = new WeakMap<Mat, Settled>();
+
+const sameSlot = (a: Slot | null, b: Slot | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.id === b.id &&
+    a.def === b.def &&
+    a.owner === b.owner &&
+    a.face === b.face &&
+    a.reversed === b.reversed &&
+    a.spent === b.spent &&
+    a.sigils === b.sigils);
+
+/**
+ * Promise that these mats will not be mutated from here on, so their geometry can be cached.
+ * A mat an action left as it was in `before` keeps what was already worked out for it.
+ */
+export const settle = (mats: readonly [Mat, Mat], before?: readonly [Mat, Mat]) => {
+  mats.forEach((mat, i) => {
+    if (settled.has(mat)) return;
+    const old = before?.[i];
+    const known = old && settled.get(old);
+    const same = known && old.length === mat.length && mat.every((s, k) => sameSlot(s, old[k]!));
+    settled.set(mat, same ? known : {});
+  });
+};
+
 const STEP: Record<Port, readonly [number, number]> = {
   N: [0, -1],
   E: [1, 0],
@@ -125,6 +163,14 @@ export type Sightline = {
 
 /** Every face-up port's line of sight on one mat. */
 export const sightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> => {
+  const memo = settled.get(board.mats[mat]);
+  if (memo?.lines) return memo.lines;
+  const lines = readSightlines(board, mat);
+  if (memo) memo.lines = lines;
+  return lines;
+};
+
+const readSightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> => {
   const { config } = board;
   const slots = board.mats[mat];
   const through = linksThrough(board, mat);
@@ -159,11 +205,16 @@ export const sightlines = (board: Board, mat: Seat): ReadonlyArray<Sightline> =>
 };
 
 /** Adjacency between connected cards on one mat. Every face-up card has an entry. */
-export const connections = (board: Board, mat: Seat) => {
+export type Adjacency = ReadonlyMap<CardId, ReadonlyArray<CardId>>;
+
+export const connections = (board: Board, mat: Seat): Adjacency => {
+  const memo = settled.get(board.mats[mat]);
+  if (memo?.adj) return memo.adj;
   const adj = new Map<CardId, CardId[]>();
   for (const slot of board.mats[mat]) if (slot?.face === "up") adj.set(slot.id, []);
   for (const line of sightlines(board, mat))
     if (line.connected && line.hit) adj.get(line.from)!.push(line.hit);
+  if (memo) memo.adj = adj;
   return adj;
 };
 
@@ -176,53 +227,80 @@ export type Constellation = {
   readonly spent: boolean;
 };
 
+/** What the face-up statics on one mat add to its own constellations and to the other mat's. */
+type MatPower = { readonly own: number; readonly enemy: number };
+
+const readPower = (slots: Mat): MatPower => {
+  let own = 0;
+  let enemy = 0;
+  for (const slot of slots) {
+    if (slot?.face !== "up") continue;
+    for (const s of getCard(slot.def).statics ?? [])
+      if (s.type === "power") {
+        if (s.side === "own") own += s.n;
+        else enemy += s.n;
+      }
+  }
+  return { own, enemy };
+};
+
+const matPower = (slots: Mat) => {
+  const memo = settled.get(slots);
+  if (memo?.power) return memo.power;
+  const power = readPower(slots);
+  if (memo) memo.power = power;
+  return power;
+};
+
 /** Power added to every constellation on `mat` by face-up statics on both mats. */
-export const staticPower = (board: Board, mat: Seat) => {
-  let n = 0;
-  for (const side of [0, 1] as const)
-    for (const slot of board.mats[side]) {
-      if (slot?.face !== "up") continue;
-      for (const s of getCard(slot.def).statics ?? [])
-        if (s.type === "power" && (s.side === "own") === (side === mat)) n += s.n;
+export const staticPower = (board: Board, mat: Seat) =>
+  matPower(board.mats[mat]).own + matPower(board.mats[other(mat)]).enemy;
+
+/** A constellation before the statics on both mats are added to its power. */
+type Group = Constellation & { readonly pips: number };
+
+const readGroups = (board: Board, mat: Seat): ReadonlyArray<Group> => {
+  const adj = connections(board, mat);
+  const slots = board.mats[mat];
+  const at = new Map<CardId, number>();
+  slots.forEach((s, i) => s && at.set(s.id, i));
+  const seen = new Set<CardId>();
+  const out: Group[] = [];
+  for (const slot of slots) {
+    if (!slot || slot.face !== "up" || seen.has(slot.id)) continue;
+    const cards: CardId[] = [slot.id];
+    seen.add(slot.id);
+    // `cards` grows while it is read: a breadth-first walk over the links.
+    for (let k = 0; k < cards.length; k++)
+      for (const n of adj.get(cards[k]!) ?? [])
+        if (!seen.has(n)) {
+          seen.add(n);
+          cards.push(n);
+        }
+    cards.sort((a, b) => at.get(a)! - at.get(b)!);
+    let pips = 0;
+    let spent = false;
+    for (const id of cards) {
+      const s = slots[at.get(id)!]!;
+      pips += getCard(s.def).power + s.sigils;
+      spent ||= s.spent;
     }
-  return n;
+    out.push({ cards, pips, power: Math.max(0, pips), spent });
+  }
+  return out;
 };
 
 /** Connected components of face-up cards on a mat. */
 export const constellations = (board: Board, mat: Seat): ReadonlyArray<Constellation> => {
-  const adj = connections(board, mat);
-  const bySlot = new Map<CardId, Slot>();
-  for (const s of board.mats[mat]) if (s) bySlot.set(s.id, s);
+  const memo = settled.get(board.mats[mat]);
+  const groups = memo?.groups ?? readGroups(board, mat);
+  if (memo) memo.groups = groups;
   const bonus = staticPower(board, mat);
-  const order = new Map(board.mats[mat].map((s, i) => [s?.id, i]));
-  const seen = new Set<CardId>();
-  const out: Constellation[] = [];
-  for (const slot of board.mats[mat]) {
-    if (!slot || slot.face !== "up" || seen.has(slot.id)) continue;
-    const group: CardId[] = [];
-    const stack = [slot.id];
-    seen.add(slot.id);
-    while (stack.length) {
-      const id = stack.pop()!;
-      group.push(id);
-      for (const n of adj.get(id) ?? [])
-        if (!seen.has(n)) {
-          seen.add(n);
-          stack.push(n);
-        }
-    }
-    group.sort((a, b) => order.get(a)! - order.get(b)!);
-    const pips = group.reduce((sum, id) => {
-      const slot = bySlot.get(id)!;
-      return sum + getCard(slot.def).power + slot.sigils;
-    }, 0);
-    out.push({
-      cards: group,
-      power: Math.max(0, pips + bonus),
-      spent: group.some((id) => bySlot.get(id)!.spent),
-    });
-  }
-  return out;
+  return groups.map(({ cards, pips, spent }) => ({
+    cards,
+    power: Math.max(0, pips + bonus),
+    spent,
+  }));
 };
 
 /** Distinct columns and rows the given cards occupy on `mat` (their span). */
