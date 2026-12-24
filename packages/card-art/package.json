@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "**/*.svelte"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./CardFace.svelte": "./src/CardFace.svelte"

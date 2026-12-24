@@ -14,10 +14,11 @@ The table has three views: your mat close up, theirs, or both at once with conde
 
 ## How it plays
 
-- **Play one card a turn** onto your own mat: upright, reversed, or face down as a blocker.
+- **Play one card a turn** onto your own mat: upright, reversed, or face down as a blocker. Fall behind and you can offer two cards from your hand for one more play.
 - **Cards link through ports.** Two face-up cards in the same row or column link when their ports face each other and nothing sits between them, however far apart. Linked cards form a constellation.
-- **Invoke a constellation** by tracing a path through it. Every card on the path fires in order. A constellation's power sets how long the path can be.
+- **Invoke a constellation** by tracing a path through it. Every card on the path fires in order. A constellation's power sets how long the path can be, and on a path of four or more the last card resonates: it acts twice.
 - **You never link to the other mat.** You win races and break theirs with effects that move, flip, swap and destroy cards, or by planting a face-down card in the gap of a long link.
+- **Strength has a price.** A card that destroys, raises another card or grants a play turns itself face down afterwards, and wards stop one hit.
 - **Where a card sits matters.** Some cards act on their whole row or column, reward a leap across empty cells, slide to the far edge, or care about edges and corners.
 - **Every deck has its own win condition**, a Great Work both players can see from the start.
 
@@ -28,7 +29,7 @@ The table has three views: your mat close up, theirs, or both at once with conde
 
 ## The cards
 
-77 cards: 54 lesser cards across four suits (Ember, Tide, Root, Veil), 15 suitless majors and eight Great Works. The frames are drawn as coloured pencil; the pictures are gouache paintings laid stroke by stroke by an offline painter in this repo.
+87 cards: 62 lesser cards across four suits (Ember, Tide, Root, Veil), 17 suitless majors and eight Great Works. The frames are drawn as coloured pencil; the pictures are gouache paintings laid stroke by stroke by an offline painter in this repo.
 
 ![Every card](docs/screenshots/cards.jpg)
 
@@ -39,11 +40,14 @@ The table has three views: your mat close up, theirs, or both at once with conde
 | ![Lobby](docs/screenshots/lobby.jpg) Open a room and share its code, or practise against the bot | ![Winning](docs/screenshots/finale.jpg) Completing a Great Work                                                 |
 | ![Library](docs/screenshots/library.jpg) The Library: every card, the rules and a glossary       | ![A card in the Library](docs/screenshots/card.jpg) One card: its suits, ports and the decks it is in           |
 | ![Deck builder](docs/screenshots/decks.jpg) Eight preset decks and a deck builder                | ![Design Lab](docs/screenshots/lab.jpg) The Design Lab: open rules questions you can pick an answer to and play |
+| ![A lesson](docs/screenshots/learn.jpg) Learn to play: seven lessons on a real table | |
 
 ## What is here
 
+- Seven short hands-on lessons, played on a real table
+- Three practice bots, Gentle, Steady and Sharp, that run in the browser with no server; take a play back or ask for a hint
+- Sound for every move, with volume, animation speed and motion in the settings
 - Real-time rooms by code, with reconnect, rematch and spectators
-- A practice bot that runs in the browser with no server
 - Eight preset decks, a deck builder, and rules variants (mat size, flip cost and more) per room
 - Keys under the left hand for every action, so the other stays on the mouse
 - A pure, deterministic rules engine with a seeded RNG, shared by client, server and bots
@@ -74,7 +78,7 @@ vp run ready              # format, lint, type-check, every test, then every bui
 | `packages/protocol` | RPC group and wire schemas                                        |
 | `packages/card-art` | Card renderer (SVG), the painter and the painted art              |
 | `apps/server`       | Real-time server                                                  |
-| `apps/web`          | SvelteKit client: lobby, rooms, Library, deck builder, Design Lab |
+| `apps/web`          | SvelteKit client: lobby, lessons, practice, rooms, Library, decks |
 | `tools/play`        | Headless CLI for people and agents                                |
 
 The rules and the reasoning behind them are in [docs/DESIGN.md](docs/DESIGN.md). Each package has its own README.

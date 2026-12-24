@@ -1,5 +1,5 @@
 import type { CardDef, EffectKind, Port } from "@asterism/game";
-import { ART, type ArtPiece } from "./art/index.ts";
+import type { ArtPiece } from "./art/types.ts";
 import { renderBack } from "./back.ts";
 import {
   ASPECT_HEIGHT,
@@ -72,9 +72,14 @@ export type RenderOptions = {
   readonly width?: number;
   /**
    * Where the painted art lives. Given this, a card whose art has a painting shows it in the art
-   * window; without it (or for a piece not painted yet) the card keeps its drawn art.
+   * window; without it (or for a piece not painted yet) the card shows its drawn art from `art`.
    */
   readonly painted?: PaintedResolver;
+  /**
+   * The drawn pieces by `artId`, for a card shown without a painting: pass `ART`. Every card has a
+   * painting, so the app leaves this out and never loads the 600 KB of drawings.
+   */
+  readonly art?: Readonly<Record<string, ArtPiece>>;
 };
 
 /**
@@ -1375,6 +1380,7 @@ const renderFace = (
   st: CardState,
   compact: boolean,
   paintHrefs: ReadonlyArray<string>,
+  piece: ArtPiece | undefined,
   /** Identifies everything above except the state. */
   base: string,
   key: string,
@@ -1389,7 +1395,6 @@ const renderFace = (
   const reversed = st.reversed === true;
   const readable = reversed && st.reversedView === "readable";
   const effectOnly = reversed && st.reversedView === "effect";
-  const piece = ART[def.artId];
   const paint = PAINTED[`${def.artId}.${s.pattern}`];
 
   // Seeded from the card, not its state: selecting or spending a card never moves its strokes.
@@ -1567,9 +1572,10 @@ const resolve = (def: CardDef | null, o: RenderOptions) => {
   const hrefs = paint
     ? variants.map((v) => o.painted?.(paint, v)).filter((url) => url !== undefined)
     : [];
-  const base = `${face ? serialOf(face) : 0}|${size}${compact ? "c" : ""}|${look.aspect}|${look.namePlacement}|${look.suitStyle}|${look.portStyle}|${look.pipStyle}|${hrefs.join(" ")}`;
+  const piece = face && hrefs.length === 0 ? o.art?.[face.artId] : undefined;
+  const base = `${face ? serialOf(face) : 0}|${piece ? "drawn|" : ""}${size}${compact ? "c" : ""}|${look.aspect}|${look.namePlacement}|${look.suitStyle}|${look.portStyle}|${look.pipStyle}|${hrefs.join(" ")}`;
   const key = `${base}|${highlight}|${st.ward}|${st.spent ?? ""}|${st.sigils ?? ""}|${st.focus ?? ""}|${st.reversed ? st.reversedView : ""}`;
-  return { size, look, face, st, width, compact, hrefs, base, key };
+  return { size, look, face, st, width, compact, hrefs, piece, base, key };
 };
 
 /**
@@ -1610,10 +1616,10 @@ const renderHidden = (size: CardSize, look: LookConfig, st: CardState): Layers =
  * group round `ground`. Everything else should use `renderCard`.
  */
 export const cardLayers = (def: CardDef | null, o: RenderOptions = {}) => {
-  const { size, look, face, st, width, compact, hrefs, base, key } = resolve(def, o);
+  const { size, look, face, st, width, compact, hrefs, piece, base, key } = resolve(def, o);
   const H = ASPECT_HEIGHT[look.aspect];
   const l = face
-    ? renderFace(face, size, look, st, compact, hrefs, base, key)
+    ? renderFace(face, size, look, st, compact, hrefs, piece, base, key)
     : renderHidden(size, look, st);
   const uid = o.uid ?? "c" + hash(key);
   return {
@@ -1640,9 +1646,14 @@ export const renderCard = (def: CardDef | null, o: RenderOptions = {}) => {
 /** Just the art for one `artId` on its scheme's sky. For galleries. Lesser art takes a suit scheme. */
 export const renderArt = (
   artId: string,
-  o: { readonly size?: CardSize; readonly scheme?: Scheme; readonly width?: number } = {},
+  o: {
+    readonly art: Readonly<Record<string, ArtPiece>>;
+    readonly size?: CardSize;
+    readonly scheme?: Scheme;
+    readonly width?: number;
+  },
 ) => {
-  const piece = ART[artId];
+  const piece = o.art[artId];
   const size = o.size ?? "large";
   const s = o.scheme ?? MAJOR_SCHEME;
   const uid = "a" + hash(artId + size + s.accent);

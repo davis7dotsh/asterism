@@ -32,25 +32,26 @@ export const goalPhrase = (goal: Goal, config: RulesConfig) => {
   }
 };
 
-/** What the score counts, for "7 of 10 …". */
-export const goalUnit = (goal: Goal) => {
+/** What won the game, for the result: "11 cards linked". */
+export const wonWith = (goal: Goal, score: number, config: RulesConfig) => {
   switch (goal.type) {
     case "constellationSize":
-      return "cards linked";
+      return `${score} cards linked`;
     case "constellationCount":
-      return `cards in ${goal.n} ${terms.constellation}s`;
+      return `${score} cards in ${goal.n} ${terms.constellation}s`;
     case "constellationTag":
-      return `${cap(goal.tag)} cards linked`;
+      return `${score} ${cap(goal.tag)} cards linked`;
     case "opponentVoid":
-      return "cards in the void";
+      return `${score} cards in the void`;
     case "pathLength":
-      return "cards on one path";
+      return `${score} cards on one path`;
     case "sigils":
-      return "sigils";
+      return `${score} sigils`;
+    // These two count cards as well, so the bare score would name nothing on the table.
     case "constellationColumns":
-      return "columns and cards";
+      return `All ${Math.min(goal.n, config.cols)} columns linked`;
     case "corners":
-      return "corners and cards";
+      return `All ${goal.n} corners linked`;
   }
 };
 

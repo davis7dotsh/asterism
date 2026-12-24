@@ -743,6 +743,8 @@ export class Table {
   #logEvents(events: ReadonlyArray<GameEvent>, live = false) {
     for (const e of events) {
       if ("def" in e && e.def && "card" in e) this.#names.set(e.card, getCard(e.def).name);
+      // Laid face down by the other side: it may be a card seen before, but nobody is told which.
+      else if (e.type === "played" && !e.def) this.#names.delete(e.card);
     }
     const lines: Omit<LogLine, "id">[] = [];
     for (const e of events) {

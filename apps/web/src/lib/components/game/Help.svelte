@@ -34,7 +34,7 @@
     ["Wheel", "turn the card you are placing"],
     ["Arrows, Enter", "move over the cells, and press one"],
     ["F", "flip a face-down card you clicked"],
-    ["O", "offer two hand cards for one more play, when you are behind"],
+    ["O", "offer two hand cards for one more play, while they have 2+ more face up"],
     ["S", "skip a choice; Shift+S skips the rest"],
     ["E", "end your turn"],
     ["Q", "cancel"],

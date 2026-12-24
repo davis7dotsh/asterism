@@ -332,6 +332,8 @@ const merge = <T>(a: T, b: T): T => {
 
 type Job = { a: PresetDeck; b: PresetDeck; seed: string; config: RulesConfig; variant: string };
 
+// --from 24: other games than the usual ones, so two runs can be added up.
+const from = Number(flag("from") ?? 0);
 // --focus vault: only pairings that include that deck (quick tuning of one deck).
 const focus = flag("focus");
 const pairings = decks.flatMap((a) =>
@@ -349,7 +351,7 @@ const jobs = variants.flatMap(([variant, config]) =>
     Array.from({ length: games }, (_, g): Job => ({
       a,
       b,
-      seed: `${a.id}-${b.id}-${g}`,
+      seed: `${a.id}-${b.id}-${from + g}`,
       config,
       variant,
     })),

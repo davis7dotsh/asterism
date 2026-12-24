@@ -6,6 +6,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CARD_LIST, type CardDef } from "@asterism/game";
 import {
+  ART,
   ART_IDS,
   type CardState,
   DEFAULT_LOOK,
@@ -33,7 +34,7 @@ const OUT = process.env.SHEET_OUT ?? join(import.meta.dirname, "..", "out");
 /** Cards are drawn with their painted art, inlined; `--drawn` shows the drawn fallback instead. */
 const painted = process.argv.includes("--drawn") ? undefined : paintedDataUris();
 const renderCard = (def: CardDef | null, o: RenderOptions = {}) =>
-  render(def, painted ? { painted, ...o } : o);
+  render(def, painted ? { painted, art: ART, ...o } : { art: ART, ...o });
 const args = process.argv.slice(2);
 /** `--play`: only the play-size sheets (fast, for iterating on the frame and its type). `--pencil`: only the primitives swatch. */
 const playOnly = args.includes("--play");
@@ -362,7 +363,7 @@ const artSheet = (ids: ReadonlyArray<string>) =>
       .map((id) => {
         const c = CARD_LIST.find((x) => x.artId === id);
         const scheme = c ? schemeOf(c) : undefined;
-        const o = scheme ? { scheme } : {};
+        const o = scheme ? { art: ART, scheme } : { art: ART };
         return fig(
           renderArt(id, { ...o, size: "large", width: 240 }) +
             renderArt(id, { ...o, size: "tiny", width: 60 }),

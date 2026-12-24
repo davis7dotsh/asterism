@@ -52,14 +52,14 @@ One preset per Great Work (`PRESET_DECKS`), tuned on 8×4 with Sharp on both sid
 
 | Deck                       | Great Work           | Target                                     | Wins |
 | -------------------------- | -------------------- | ------------------------------------------ | ---- |
-| `orrery` Clockwork Heavens | The Grand Orrery     | a constellation of 11+                     | 50%  |
-| `choir` Lamplighters       | The Choir of Lamps   | 3+ constellations of 4+                    | 46%  |
-| `moonwell` Drowned Moon    | The Moonwell         | 9+ Moon cards in one constellation         | 51%  |
-| `unmaking` Ash and Salt    | The Unmaking         | 10+ cards in the opposing void             | 51%  |
-| `vault` Wax and Seal       | The Sealed Vault     | 22+ sigils on face-up cards                | 47%  |
-| `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 10+                       | 48%  |
-| `horizon` Edge to Edge     | The Unbroken Horizon | a constellation of 10+ spans all 8 columns | 48%  |
-| `winds` Four Quarters      | The Four Winds       | a constellation of 10+ holds all 4 corners | 52%  |
+| `orrery` Clockwork Heavens | The Grand Orrery     | a constellation of 11+                     | 49%  |
+| `choir` Lamplighters       | The Choir of Lamps   | 3+ constellations of 4+                    | 45%  |
+| `moonwell` Drowned Moon    | The Moonwell         | 9+ Moon cards in one constellation         | 53%  |
+| `unmaking` Ash and Salt    | The Unmaking         | 10+ cards in the opposing void             | 54%  |
+| `vault` Wax and Seal       | The Sealed Vault     | 22+ sigils on face-up cards                | 46%  |
+| `pilgrim` Long Road        | Pilgrim's Road       | invoke a path of 10+                       | 45%  |
+| `horizon` Edge to Edge     | The Unbroken Horizon | a constellation of 10+ spans all 8 columns | 49%  |
+| `winds` Four Quarters      | The Four Winds       | a constellation of 10+ holds all 4 corners | 51%  |
 
 Over 2,688 games (48 per ordered pairing): median 13 turns per player (p10 10, p90 20, never under 7) and 2% turn-cap draws. In the first half of them the first player won 55%, the loser stood at 70% of their goal, and a path held 3.39 cards, 16% of them a single card.
 

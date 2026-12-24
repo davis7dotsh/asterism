@@ -126,17 +126,17 @@ Bots are now three levels (see `packages/game/README.md`). All numbers come from
 
 | | Before | After |
 | --- | --- | --- |
-| Win rate by deck | 40 to 59% | 46 to 52% |
+| Win rate by deck | 40 to 59% | 45 to 54% |
 | Median turns per player (p10, p90) | 10 (7, 17) | 13 (10, 20) |
 | Fastest win | turn 4 by hand | turn 7 |
 | Turn-cap draws | 3% | 2% |
-| First player wins | 53% | 55% |
+| First player wins | 53% | 54% |
 | Loser's progress at the end | 51% | 70% |
 | Cards per path | 2.10 | 3.39 |
 | Single-card paths | about half | 16% |
 
-Before: 448 games with the old greedy bot. After: 2,688 games with Sharp (the last four rows from 1,344 of them), whose first version already beat that bot 99 to 13 in mirrored games. Making raising and warding cost something added about two turns to a game.
+Before: 448 games with the old greedy bot. After: 4,032 games with Sharp (`sim --games 72`), whose first version already beat that bot 99 to 13 in mirrored games. Making raising and warding cost something added about two turns to a game.
 
 Targets: Grand Orrery 11 cards, Choir of Lamps 3 constellations of 4+, Moonwell 9 Moon cards, Unmaking 10 in the opposing void, Pilgrim's Road a path of 10, Sealed Vault 22 sigils, Unbroken Horizon 10 cards over all 8 columns, Four Winds all 4 corners in a constellation of 10+.
 
-Still open: the head-to-head table is lumpier than the totals (Choir beats The Unmaking 71%, The Unmaking beats the Vault 71%, Winds beats Horizon 73%). The Sealed Vault fills each new card within a turn or two, so it feels faster than its win rate says.
+Still open: the head-to-head table is lumpier than the totals (over 144 games each, The Unmaking beats the Vault 79%, the Orrery beats the Choir 76%, Winds beats Horizon 69%). The Sealed Vault fills each new card within a turn or two, so it feels faster than its win rate says.

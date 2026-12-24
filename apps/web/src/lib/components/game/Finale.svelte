@@ -9,7 +9,7 @@
   import type { Table } from "#lib/game/table.svelte.ts";
   import type { LookConfig } from "#lib/look.ts";
   import { modal } from "#lib/ui/modal.ts";
-  import { goalFor, goalUnit, pipChain, raceOf } from "#lib/game/hud.ts";
+  import { goalFor, pipChain, raceOf, wonWith } from "#lib/game/hud.ts";
   import { ringPath, sketch } from "#lib/game/marks.ts";
   import { rng, stroke } from "#lib/theme/pencil.ts";
 
@@ -50,7 +50,7 @@
     if (winner === "draw" || winner === null) return `No Great Work after ${round} turns each`;
     const { current, target } = view.players[winner].progress;
     if (current < target) return `${table.seatName(winner === 0 ? 1 : 0)} conceded on turn ${round}`;
-    return `${current} ${goalUnit(goalFor(view, winner))} on turn ${round}`;
+    return `${wonWith(goalFor(view, winner), current, view.config)} on turn ${round}`;
   });
   let sides = $derived(
     ([table.bottom, table.opponent()] as const).map((s: Seat) => ({
