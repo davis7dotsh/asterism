@@ -6,6 +6,7 @@
 <script lang="ts">
   import { AUTO_END_MS, type Deed, type Helm } from "#lib/game/helm.svelte.ts";
   import type { Box } from "#lib/game/layout.ts";
+  import { touch } from "#lib/game/table.svelte.ts";
   import { SIGNS } from "#lib/game/hud.ts";
 
   let { helm, main, side, compact = false }: { helm: Helm; main: Box; side: Box; compact?: boolean } = $props();
@@ -42,7 +43,7 @@
     {#if extra.id === "offering"}
       <svg viewBox="0 0 22 22" aria-hidden="true"><path d={SIGNS.offer.d} /><path d={SIGNS.offer.again} class="again" /></svg>
     {/if}
-    {extra.label}{#if extra.key && !compact}<kbd>{extra.key}</kbd>{/if}
+    {extra.label}{#if extra.key && !compact && !touch}<kbd>{extra.key}</kbd>{/if}
   </button>
 {/if}
 
@@ -59,7 +60,7 @@
   title={deed.title}
   onclick={() => press(deed)}
 >
-  <span class="label">{deed.label}{#if deed.key && !deed.note && !compact}<kbd>{deed.key}</kbd>{/if}</span>
+  <span class="label">{deed.label}{#if deed.key && !deed.note && !compact && !touch}<kbd>{deed.key}</kbd>{/if}</span>
   {#if deed.note}<span class="note">{deed.note}</span>{/if}
 </button>
 

@@ -146,4 +146,11 @@
       overflow: hidden;
     }
   }
+  @media (max-width: 380px) {
+    .decks {
+      --tile-art: 34px;
+      --tile-gap: 6px;
+      --tile-name: 15px;
+    }
+  }
 </style>

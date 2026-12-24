@@ -18,6 +18,7 @@
     look,
     detail,
     turned,
+    plate = true,
     spent,
   }: {
     slot: Slot;
@@ -26,6 +27,8 @@
     detail: "tiny" | "medium";
     /** How a reversed card is drawn (see `CardState`). */
     turned: "readable" | "effect";
+    /** Large enough on screen for a name plate to be read. */
+    plate?: boolean;
     spent: boolean;
   } = $props();
 
@@ -106,7 +109,7 @@
         {#if def.suit}<i class="smark" aria-label={suit}>{@html renderSymbol(def.suit, { color: SUIT_COLORS[def.suit] })}</i>{/if}{def.name}
       </span>
     {/if}
-    {#if up && def && detail === "tiny"}
+    {#if up && def && detail === "tiny" && plate}
       <span class="known nm" style:font-size="{knownSize(def.name) * 0.9}px">{def.name}</span>
     {/if}
   </span>

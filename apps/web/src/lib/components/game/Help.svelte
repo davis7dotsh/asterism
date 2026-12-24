@@ -62,10 +62,12 @@
       {#if tab === "rules"}
         <RulesBrief rules={view.config} diagrams />
       {:else if tab === "controls"}
-        <dl class="keys">
+        <dl class={["keys", { two: !touch }]}>
           {#each touch ? FINGER : MOUSE as [key, does] (key + does)}
-            <dt>{key}</dt>
-            <dd>{does}</dd>
+            <div>
+              <dt>{key}</dt>
+              <dd>{does}</dd>
+            </div>
           {/each}
         </dl>
       {:else}
@@ -89,6 +91,7 @@
     max-width: calc(100% - 20px);
     height: 640px;
     max-height: calc(100% - 32px);
+    outline: none;
     display: flex;
     flex-direction: column;
     gap: var(--sp-4);
@@ -125,10 +128,22 @@
     font-size: var(--fs-body);
     line-height: 1.5;
   }
-  .keys {
+  .keys div {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--sp-2) var(--sp-5);
+    grid-template-columns: 178px 1fr;
+    gap: var(--sp-4);
+    padding-bottom: var(--sp-2);
+    break-inside: avoid;
+  }
+  /* All of them in sight at once. */
+  .two {
+    columns: 2;
+    column-gap: var(--sp-5);
+    line-height: 1.4;
+  }
+  .two div {
+    grid-template-columns: 118px 1fr;
+    gap: var(--sp-3);
   }
   dt {
     font-weight: 600;

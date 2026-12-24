@@ -38,7 +38,7 @@ export const goalUnit = (goal: Goal) => {
     case "constellationSize":
       return "cards linked";
     case "constellationCount":
-      return `${terms.constellation}s`;
+      return `cards in ${goal.n} ${terms.constellation}s`;
     case "constellationTag":
       return `${cap(goal.tag)} cards linked`;
     case "opponentVoid":
@@ -48,7 +48,7 @@ export const goalUnit = (goal: Goal) => {
     case "sigils":
       return "sigils";
     case "constellationColumns":
-      return "columns spanned";
+      return "columns and cards";
     case "corners":
       return "corners and cards";
   }

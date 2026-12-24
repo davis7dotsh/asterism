@@ -7,7 +7,7 @@
 <script lang="ts">
   import { getCard, type Placement } from "@asterism/game";
   import { renderSymbol } from "@asterism/card-art";
-  import type { Table } from "#lib/game/table.svelte.ts";
+  import { type Table, touch } from "#lib/game/table.svelte.ts";
   import type { Helm } from "#lib/game/helm.svelte.ts";
   import { KIND_COLOR, OP_LABEL } from "#lib/game/geo.ts";
   import { SIGNS, raceOf } from "#lib/game/hud.ts";
@@ -19,8 +19,8 @@
     width,
     height,
     compact = false,
-    touch = false,
-  }: { table: Table; helm: Helm; width: number; height: number; compact?: boolean; touch?: boolean } = $props();
+    short = false,
+  }: { table: Table; helm: Helm; width: number; height: number; compact?: boolean; short?: boolean } = $props();
 
   let view = $derived(table.shown!);
   let session = $derived(table.session);
@@ -44,7 +44,10 @@
   let tap = $derived(touch ? "Tap" : "Click");
 
   /** An invoke of yours is playing out: say how far along it is. */
-  let playing = $derived(table.animating && helm.step && table.myTurn ? helm.step : null);
+  let playing = $derived(table.animating && table.fxPath && helm.step && table.myTurn ? helm.step : null);
+  let keys = $derived(!compact && !touch);
+  /** Nothing of yours to show: what they do gets the room. */
+  let roomy = $derived(winner === null && !prompt && !table.myTurn);
 
   let title = $derived.by(() => {
     if (winner === "draw") return "Drawn";
@@ -99,6 +102,8 @@
     if (winner === "draw") return { tone: "plain", text: "The turn limit was reached" };
     if (winner !== null) return { tone: "plain", text: `${getCard(view.players[winner].greatWork).name} is complete` };
     if (prompt) return { tone: "hint", text: promptLine(prompt) };
+    // Only a card you make them give up is chosen by them on your turn.
+    if (waiting !== null && table.myTurn) return { tone: "plain", text: `${table.seatName(waiting)} picks a card to discard` };
     if (playing) return { tone: "plain", text: playing.index < 0 ? "" : helm.did || cardName(playing.card) };
     if (mode.t === "offer")
       return { tone: "hint", text: "Two under your deck, one more play" };
@@ -124,18 +129,18 @@
       if (!next || next.t === "invoke") {
         if (g && n === g.reach && g.reach < g.cards.length)
           return { tone: "plain", text: `Power ${g.power} reaches ${g.reach} ${plural(g.reach, "card")}` };
-        if (resonance > 0 && n >= resonance) return { tone: "hint", text: "Resonance: the last card resolves twice" };
+        if (table.preview.at(-1)?.twice) return { tone: "hint", text: "Resonance: the last card resolves twice" };
         if (resonance > 0 && n === resonance - 1 && helm.invoke && helm.invoke.most >= resonance)
           return { tone: "hint", text: "One more card and the last resolves twice" };
-        if (helm.invoke && n === helm.invoke.most && n > 1)
-          return { tone: "hint", text: `${tap} the last card again to invoke` };
+        if (helm.invoke && n === helm.invoke.most)
+          return { tone: "hint", text: `${tap} ${n > 1 ? "the last card" : "it"} again to invoke` };
         return { tone: "hint", text: `${tap} the next card along its links` };
       }
       if (next.t === "cut") return { tone: "hint", text: `${tap} to cut the path back to ${next.n}` };
       if (next.t === "extend")
         return {
           tone: "hint",
-          text: `${tap} to trace here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, W for the next` : ""}`,
+          text: `${tap} to trace here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}${keys ? ", W for the next" : ""}` : ""}`,
         };
       return { tone: "hint", text: `${tap} to start a new path here` };
     }
@@ -176,13 +181,34 @@
 </script>
 
 <div
-  class={["dock", { compact }]}
+  class={["dock", { compact, short, roomy }]}
   style:width="{width}px"
   style:height="{height}px"
   style:--k={prompt ? KIND_COLOR[prompt.kind] : null}
 >
   <div class="top">
     <p class={["title", { mine, won: winner !== null && winner === seat }]} role="status">{title}</p>
+    {#if recap.length > 1 || (recap.length === 1 && line?.tone === "danger")}
+      <!-- Everything they did, over the foot of the mats for as long as you look at it. -->
+      <div
+        class="their"
+        role="presentation"
+        onpointerenter={(e) => e.pointerType !== "touch" && (open = true)}
+        onpointerleave={(e) => {
+          if (e.pointerType !== "touch") open = false;
+          point([]);
+        }}
+      >
+        <button type="button" class="handle" aria-expanded={open} onclick={() => (open = !open)}>Their turn</button>
+        {#if open}
+          <ul class="recap">
+            {#each recap as l, i (i)}
+              <li class={l.t} onpointerenter={() => point(l.cards)}>{l.text}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
     {#if helm.hints && seat !== null && winner === null}
       <button
         type="button"
@@ -215,7 +241,7 @@
         <b>{mode.path.length} {plural(mode.path.length, "card")}</b>
         {#if table.invokeGroup}<span class="from">of {helm.invoke?.most ?? 1} it can reach</span>{/if}
       </span>
-      <button type="button" class="ui-btn push" disabled={mode.path.length < 2} onclick={() => table.undoStep()}>Undo{#if !compact}<kbd>Z</kbd>{/if}</button>
+      <button type="button" class="ui-btn push" disabled={mode.path.length < 2} onclick={() => table.undoStep()}>Undo{#if keys}<kbd>Z</kbd>{/if}</button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
         {#each PLACEMENTS as [p, label, key] (p)}
@@ -226,13 +252,13 @@
             class={{ on: mode.placement === p }}
             disabled={!table.placements.has(p)}
             onclick={() => table.setPlacement(p)}
-          >{label}{#if key && !compact}<kbd>{key}</kbd>{/if}</button>
+          >{label}{#if key && keys}<kbd>{key}</kbd>{/if}</button>
         {/each}
       </div>
     {:else if mode.t === "flip"}
       <div class="seg" role="radiogroup" aria-label="Flip to">
         <button type="button" role="radio" aria-checked={!mode.reversed} class={{ on: !mode.reversed }} onclick={() => table.setPlacement("upright")}>Upright</button>
-        <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if !compact}<kbd>R</kbd>{/if}</button>
+        <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if keys}<kbd>R</kbd>{/if}</button>
       </div>
     {:else if me && table.myTurn}
       <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")}</span>
@@ -243,7 +269,7 @@
       {#if me.pathBonus > 0}<span class="count"><b>+{me.pathBonus}</b>path</span>{/if}
       {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto theirs</span>{/if}
       {#if table.canUndo}
-        <button type="button" class="ui-btn push" onclick={() => table.undoStep()}>Undo{#if !compact}<kbd>Z</kbd>{/if}</button>
+        <button type="button" class="ui-btn push" onclick={() => table.undoStep()}>Undo{#if keys}<kbd>Z</kbd>{/if}</button>
       {/if}
     {/if}
   </div>
@@ -251,27 +277,6 @@
   <div class={["line", line?.tone]}>
     {#if line?.tone === "them"}<i class="eye"></i>{/if}
     <p aria-live="polite">{line?.text ?? ""}</p>
-    {#if recap.length > 1 || (recap.length === 1 && line?.tone === "danger")}
-      <!-- Everything they did, over the foot of the mats for as long as you look at it. -->
-      <div
-        class="their"
-        role="presentation"
-        onpointerenter={(e) => e.pointerType !== "touch" && (open = true)}
-        onpointerleave={(e) => {
-          if (e.pointerType !== "touch") open = false;
-          point([]);
-        }}
-      >
-        <button type="button" class="handle" aria-expanded={open} onclick={() => (open = !open)}>Their turn</button>
-        {#if open}
-          <ul class="recap">
-            {#each recap as l, i (i)}
-              <li class={l.t} onpointerenter={() => point(l.cards)}>{l.text}</li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    {/if}
   </div>
 </div>
 
@@ -315,6 +320,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
+    position: relative;
     padding: 5px 6px;
     font: inherit;
     font-size: 14px;
@@ -490,6 +496,26 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Two rows for what they do: how such a sentence ends is what matters. */
+  .roomy .mid {
+    display: none;
+  }
+  .roomy .line {
+    grid-row: 2 / 4;
+    align-self: end;
+    align-items: flex-start;
+  }
+  .roomy .line p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    line-height: 20px;
+  }
+  .roomy .eye {
+    margin-top: 4px;
+  }
   .line.hint {
     color: #cfe4ff;
   }
@@ -514,6 +540,7 @@
   /* Holds the slip as well as its handle, so the pointer can go from one to the other. */
   .their {
     flex: none;
+    margin-right: 6px;
   }
   .handle {
     flex: none;
@@ -525,6 +552,14 @@
     border: 0;
     padding: 1px 0 2px;
     cursor: help;
+    position: relative;
+  }
+  /* A finger needs more than the words. */
+  .handle::after,
+  .tip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
   }
   /* What they did, on a scrap of their own oxblood paper. */
   .recap {
@@ -576,7 +611,7 @@
 
   /* On a tall window the main button takes the right end of the first two rows; the line below has two lines to itself. */
   .compact {
-    grid-template-rows: 40px 34px 40px;
+    grid-template-rows: 40px 40px 38px;
     row-gap: 4px;
     padding: 0 2px;
   }
@@ -611,13 +646,29 @@
   }
   .compact .line p {
     white-space: normal;
+    line-height: 19px;
     max-height: 38px;
   }
   .compact .eye {
     margin-top: 4px;
   }
   .compact .seg button {
-    padding: 6px 7px;
+    padding: 10px 7px;
     font-size: 13.5px;
+  }
+  /* A phone on its side: less height, fingers as large. */
+  .short {
+    grid-template-rows: 30px 40px 22px;
+    row-gap: 2px;
+  }
+  .short .title {
+    font-size: 27px;
+    line-height: 30px;
+  }
+  .short .seg button {
+    padding: 10px 10px;
+  }
+  .short .mid :global(.ui-btn) {
+    padding: 9px 13px;
   }
 </style>

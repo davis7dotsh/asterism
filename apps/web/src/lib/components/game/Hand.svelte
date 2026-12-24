@@ -5,7 +5,7 @@
   same fan is where you choose the cards of an offering, and the one you must discard.
 -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { type CardDef, type CardId, type Port, type Seat, activePorts, getCard } from "@asterism/game";
   import CardFace from "@asterism/card-art/CardFace.svelte";
@@ -25,6 +25,7 @@
     W,
     scale,
     lift = 0,
+    brief = false,
     detail = "medium",
   }: {
     table: Table;
@@ -35,6 +36,8 @@
     scale: number;
     /** How far the hand has come up from its place: over bare cloth, or to be chosen from. */
     lift?: number;
+    /** Both mats lie above the hand: a card read there stays small and keeps its words to itself. */
+    brief?: boolean;
     detail?: "tiny" | "medium";
   } = $props();
 
@@ -55,8 +58,14 @@
   let start = $derived(Math.max(edge, Math.min(box.w - span - edge, W / 2 - box.x - span / 2)));
   /** Overlapped so far that printed names are cut: each card gets its name set in the part that shows. */
   let crowded = $derived(n > 1 && gap < cardW * 0.8);
+  let tagW = $derived(Math.max(40, gap - 4));
+  /** Names are set in whole words, as large as the longest one allows. */
+  const nameSize = (name: string) => Math.min(15, (tagW - 10) / (Math.max(...name.split(/\s+/).map((w) => w.length)) * 0.5));
   /** Too little shows for a level name: it runs up the edge instead. */
-  let thin = $derived(crowded && gap < 58);
+  let thin = $derived(crowded && (gap < 58 || hand.some((h) => nameSize(getCard(h.def).name) < 11.5)));
+  /** On a spine a name has one line, about as tall as what shows of the card. */
+  const spine = (name: string) => name.replace(/^The /, "");
+  const spineSize = (name: string) => Math.min(14.5, 78 / (spine(name).length * 0.47));
 
   let alive = $derived(cardRing(cardW, cardH, { color: PENCIL.goldHi, hi: "#fffbe8", glow: "#ffc75a", weight: 0.95, seed: 27 }));
   /** The shadow each card throws on the one before it. */
@@ -92,18 +101,33 @@
   };
   onDestroy(clear);
 
+  /** Something else is going on: a card opens only for a pointer that comes to it on purpose, and without its words. */
+  let watching = $derived(!table.myTurn || table.animating);
+  /** The card waiting to open, and one that was just taken up: that one waits until the pointer has left it. */
+  let coming: CardId | null = null;
+  let shut: CardId | null = null;
+  /** Where the pointer last really was. */
+  let at = { x: -1, y: -1 };
+
   const grow = (id: CardId) => {
     clear();
+    coming = id;
     if (grown !== id) words = false;
     // Straight from one card to the next; a beat first when the pointer has only just come in.
     if (grown) grown = id;
-    else growTimer = setTimeout(() => (grown = id), 50);
-    if (!grown || grown !== id || !words) wordsTimer = setTimeout(() => (words = true), 420);
+    else growTimer = setTimeout(() => (grown = id), watching ? 300 : 50);
+    if (!brief && !watching && !words) wordsTimer = setTimeout(() => (words = true), 420);
     table.closePeek();
     table.cues.emit({ t: "hover" });
   };
+  /** The pointer is on a card. A hand that moves under a resting pointer opens nothing. */
+  const hover = (e: PointerEvent, id: CardId) => {
+    if (e.pointerType === "touch" || drag || (e.clientX === at.x && e.clientY === at.y)) return;
+    if (id !== coming && id !== shut) grow(id);
+  };
   const shrink = () => {
     clear();
+    coming = shut = null;
     growTimer = setTimeout(() => {
       grown = null;
       words = false;
@@ -112,9 +136,20 @@
 
   const stopReading = () => {
     clear();
+    coming = null;
     grown = null;
     words = false;
   };
+
+  // What happens on the mats is worth more than what lies open over them.
+  $effect(() => {
+    if (table.animating) untrack(stopReading);
+  });
+  $effect(() => {
+    void table.myTurn;
+    void table.shown?.winner;
+    untrack(stopReading);
+  });
 
   let reading = $derived.by(() => {
     if (!grown || drag?.on) return null;
@@ -122,7 +157,7 @@
     const h = hand[i];
     if (!h) return null;
     const def = getCard(h.def);
-    const w = box.grownW;
+    const w = brief ? Math.min(180, box.grownW) : box.grownW;
     const tall = w * ratio;
     const mid = start + i * gap + cardW / 2;
     // Between the dock and the buttons, so neither is ever covered.
@@ -186,20 +221,25 @@
     if (touch && !losing && !offering && (selected(id) || !table.playable.has(id))) return table.pin(inspectOf(def, selected(id)));
     // Taken up: the reading is over, and the mat is what matters now.
     stopReading();
+    shut = id;
     return table.selectHand(id);
   };
 
   let press: ReturnType<typeof setTimeout> | null = null;
   let held = false;
+  let finger = false;
+  /** Held down long enough to read it, as the timer or the browser says: the press is used up. */
+  const hold = (def: string) => {
+    if (press) clearTimeout(press);
+    held = true;
+    drag = null;
+    table.pin(inspectOf(def), true);
+  };
   const down = (e: PointerEvent, id: CardId, def: string) => {
+    finger = e.pointerType === "touch";
     if (e.button !== 0) return;
     held = false;
-    if (e.pointerType === "touch")
-      press = setTimeout(() => {
-        held = true;
-        drag = null;
-        table.pin(inspectOf(def));
-      }, 480);
+    if (finger) press = setTimeout(() => hold(def), 480);
     if (offering || losing || !table.playable.has(id)) return;
     origin = { x: e.clientX, y: e.clientY };
     drag = { card: id, x: e.clientX, y: e.clientY, on: false };
@@ -275,8 +315,10 @@
   ];
 </script>
 
+<svelte:window onpointermove={(e) => (at = { x: e.clientX, y: e.clientY })} />
+
 <div
-  class={["hand", { losing, offering: !!offering, busy: table.mode.t === "invoke" || table.mode.t === "flip" }]}
+  class={["hand", { still: settings.reduced, losing, offering: !!offering, busy: table.mode.t === "invoke" || table.mode.t === "flip" }]}
   style="{cardRings(cardW, cardH)};--r-alive:{alive}"
   style:width="{box.w}px"
   style:height="{cardH}px"
@@ -305,7 +347,7 @@
       aria-pressed={sel || given}
       data-hand={h.id}
       in:arrive
-      onpointerenter={(e) => e.pointerType !== "touch" && !drag && grow(h.id)}
+      onpointerenter={(e) => hover(e, h.id)}
       onpointerleave={() => {
         shrink();
         if (press) clearTimeout(press);
@@ -313,7 +355,10 @@
       onfocus={(e) => e.currentTarget.matches(":focus-visible") && grow(h.id)}
       onblur={shrink}
       onpointerdown={(e) => down(e, h.id, h.def)}
-      onpointermove={move}
+      onpointermove={(e) => {
+        hover(e, h.id);
+        move(e);
+      }}
       onpointerup={(e) => release(e, h.id, h.def)}
       onkeydown={(e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
@@ -327,7 +372,8 @@
       }}
       oncontextmenu={(e) => {
         e.preventDefault();
-        table.pin(inspectOf(h.def, sel));
+        if (finger) hold(h.def);
+        else table.pin(inspectOf(h.def, sel));
       }}
     >
       <span class="face" style:translate="{aside(i)}px 0">
@@ -341,9 +387,9 @@
           />
           {#if !(sel && placement === "down")}
             {@const ports = rose(def, sel && placement === "reversed")}
-            <span class={["tag", { thin, plain: !crowded }]} style:--sc={def.suit ? SUIT_COLORS[def.suit] : "#e6c77e"} style:width={thin ? "26px" : crowded ? `${Math.max(40, gap - 4)}px` : null}>
+            <span class={["tag", { thin, plain: !crowded }]} style:--sc={def.suit ? SUIT_COLORS[def.suit] : "#e6c77e"} style:width={thin ? "26px" : crowded ? `${tagW}px` : null}>
               {#if crowded}
-                <span class="name">{def.name}</span>
+                <span class="name" style:font-size="{(thin ? spineSize : nameSize)(def.name)}px">{thin ? spine(def.name) : def.name}</span>
               {/if}
               {#if crowded || detail === "tiny" || box.tuck > 20}
                 <svg class="rose" viewBox="0 0 18 18" aria-hidden="true">
@@ -458,6 +504,9 @@
   .card.on .bob {
     animation: bob 4.6s ease-in-out calc(var(--late) * -1) infinite;
   }
+  .still .card.on .bob {
+    animation: none;
+  }
   @keyframes bob {
     50% {
       translate: 0 -2.5px;
@@ -535,12 +584,10 @@
   }
   .name {
     font-family: var(--font-serif);
-    font-size: 15px;
     line-height: 0.98;
     font-weight: 700;
     text-align: left;
     color: color-mix(in srgb, var(--sc) 12%, #fffaf0);
-    overflow-wrap: anywhere;
   }
   .thin {
     padding: 7px 0 10px 4px;
@@ -549,9 +596,8 @@
   .thin .name {
     writing-mode: vertical-rl;
     rotate: 180deg;
-    max-height: 78px;
+    white-space: nowrap;
     line-height: 1;
-    font-size: 14.5px;
   }
   .rose {
     width: 18px;

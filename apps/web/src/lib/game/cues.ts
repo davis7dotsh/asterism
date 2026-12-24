@@ -94,6 +94,8 @@ export type Cue =
       readonly kind: EffectKind;
       readonly n: number;
       readonly label: string;
+      /** More to say than fits over a card: the dock has room for it. */
+      readonly note?: string;
       /** Place on the path, 0-based, for escalation. -1 outside an invoke. */
       readonly index: number;
       readonly ms: number;

@@ -1,4 +1,4 @@
-import type { Cell, Port } from "@asterism/game";
+import type { Cell, EffectOp, Port } from "@asterism/game";
 
 /** Card and gap sizes for one mat, in table pixels. */
 export type Geo = {
@@ -87,7 +87,12 @@ export const KIND_COLOR = {
 export const ACCENT = "#4DABF7";
 
 /** Verb for a prompt's effect op. */
-export const OP_LABEL: Record<string, string> = {
+const OPS = {
+  draw: "Draw",
+  search: "Search",
+  extraPlay: "Play again",
+  hexPlay: "Play on their mat",
+  extendPath: "Longer path",
   move: "Move",
   swap: "Swap",
   rotate: "Turn",
@@ -96,5 +101,9 @@ export const OP_LABEL: Record<string, string> = {
   bounce: "Return to hand",
   ward: "Ward",
   mark: "Mark",
-  search: "Search",
-};
+  recover: "Take back",
+  echo: "Echo",
+  discard: "Discard",
+} satisfies Record<EffectOp, string>;
+/** A prompt carries its op as plain text. */
+export const OP_LABEL: Readonly<Record<string, string>> = OPS;

@@ -80,6 +80,9 @@ export const eventsFor = (events: ReadonlyArray<GameEvent>, seat: Seat): Readonl
         return e.placement === "down" && e.seat !== seat ? { ...e, def: null } : e;
       case "returned":
         return e.face === "down" && e.owner !== seat ? { ...e, def: null } : e;
+      case "offered":
+        // Ids are public once a card has been seen, so they would say which cards went under.
+        return e.seat === seat ? e : { ...e, cards: e.cards.map((_, i) => `?${e.seat}o${i}`) };
       default:
         return e;
     }

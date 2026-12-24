@@ -31,6 +31,7 @@ export const one = (
     excludeSelf?: boolean;
     lesser?: boolean;
     zone?: Zone;
+    scope?: "row" | "column" | "cross";
   } = {},
 ): Target => ({ pick: "one", side, ...filter });
 export const all = (
@@ -47,7 +48,7 @@ export const pathPosition = (n: number): Condition => ({ if: "pathPosition", n }
 export const endsPath = (n: number): Condition => ({ if: "endsPath", n });
 export const leap = (n: number): Condition => ({ if: "leap", n });
 
-/** Only while the opponent has more cards on their mat than you on yours. */
+/** Only while the opponent has more face-up cards than you. */
 export const behind: Condition = { if: "behind" };
 
 export const fx = {

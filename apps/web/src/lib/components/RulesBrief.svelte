@@ -5,7 +5,16 @@
 -->
 <script lang="ts">
   import CardFace from "@asterism/card-art/CardFace.svelte";
-  import { DEFAULT_RULES, OFFERING_GAP, type RulesConfig, getCard, previewInvoke } from "@asterism/game";
+  import {
+    DEFAULT_RULES,
+    OFFERING_GAP,
+    OFFERING_HAND,
+    type RulesConfig,
+    constellations,
+    getCard,
+    previewInvoke,
+    reachOf,
+  } from "@asterism/game";
   import MiniMat from "#lib/lab/MiniMat.svelte";
   import { demoBoard, pathRow, resolutionRow, resonantRow } from "#lib/lab/boards.ts";
   import { sketch } from "#lib/lab/sketch.ts";
@@ -54,12 +63,15 @@
         { def: "tidecall.tide", x: 1, y: 0 },
         { def: "dowsing-rod.root", x: 1, y: 1 },
         { def: "chalk-sigil.root", x: 3, y: 0 },
-        { def: "wick.tide", x: 3, y: 1 },
+        { def: "threshold.ember", x: 3, y: 1 },
       ],
       variant,
     ),
   );
+  let powers = $derived(constellations(groups, 0).map((g) => g.power));
   let reach = $derived(pathRow(variant));
+  let steps = $derived(constellations(reach, 0)[0]!.power);
+  let held = $derived(reachOf(reach.config, steps));
   let invoke = $derived(resolutionRow(variant));
   let long = $derived(resonantRow(variant));
   const LONG = ["d0", "d1", "d2", "d3"];
@@ -86,6 +98,21 @@
 
 <div class="brief">
 <ol class={["steps", { diagrams }]}>
+  <li>
+    <div class="text">
+      <h3>{terms.greatWork}s</h3>
+      <p>
+        Your <b>{terms.greatWork}</b> is how you win, and both are face up from the start. Build toward yours and
+        break theirs.
+        {#if r.turnLimit > 0}If nobody has won after {r.turnLimit} turns each, the game is a draw.{/if}
+      </p>
+    </div>
+    {#if diagrams}
+      <figure class="gw">
+        <CardFace card={getCard("grand-orrery")} size="medium" width={150} />
+      </figure>
+    {/if}
+  </li>
   <li>
     <div class="text">
       <h3>Play a card</h3>
@@ -123,7 +150,7 @@
     {#if diagrams}
       <figure>
         <MiniMat board={groups} width={W} height={tall(250)} />
-        <figcaption>Two {terms.constellation}s, with power 2 and power 1.</figcaption>
+        <figcaption>Two {terms.constellation}s, with power {powers.join(" and power ")}: count the stars, not the cards.</figcaption>
       </figure>
     {/if}
   </li>
@@ -141,7 +168,8 @@
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={reach} path={PATH.slice(0, r.pathLength === "jumps" ? 3 : 2)} width={W} height={tall(150)} />
+        <MiniMat board={reach} path={PATH.slice(0, held)} width={W} height={tall(150)} />
+        <figcaption>Power {steps}: {r.pathLength === "jumps" ? `${steps} steps, ` : ""}{held} cards.</figcaption>
       </figure>
     {/if}
   </li>
@@ -175,8 +203,9 @@
       <div class="text">
         <h3>Resonance</h3>
         <p>
-          The last card of a path of <b>{r.resonance} or more</b> cards resolves a second time. Effects that harm the
-          enemy do not repeat, so end a long path on the card you want twice.
+          The last card of a path of <b>{r.resonance} or more</b> cards resolves a second time, so end a
+          long path on the one you want twice. Effects that harm the enemy do not repeat, nor does a card that
+          turns itself face down.
         </p>
       </div>
       {#if diagrams}
@@ -204,6 +233,7 @@
         Play it <b>face down</b> and it has no ports, power or effect. It only blocks, until you flip it
         {r.flipCost === "play" ? "in place of your play" : "(one free flip a turn)"}.
         {#if r.hexPlay}You may play face down onto their mat too.{/if}
+        Some cards turn themselves face down once they have done something, and then no longer count as linked.
       </p>
     </div>
     {#if diagrams}
@@ -222,7 +252,7 @@
         <h3>Cards you do not need</h3>
         <p>
           {#if r.mulligan}Before you do anything else in the game, you may <b>redraw</b> your whole hand once.{/if}
-          {#if r.offering}Once a turn, while your opponent has {OFFERING_GAP} more cards face up than you, you may make an <b>offering</b>: put two hand cards under your deck to play one more card.{/if}
+          {#if r.offering}Once a turn, while your opponent has at least {OFFERING_GAP} more face-up cards than you, you may make an <b>offering</b>: put two hand cards under your deck to play one more card. You need {OFFERING_HAND} cards in hand.{/if}
           {#if r.handLimit > 0}While you hold {r.handLimit} cards, effects bring you no more.{/if}
           When an effect makes you <b>discard</b>, you choose which card goes.
         </p>
@@ -236,7 +266,7 @@
         <dt>Repeat</dt>
         <dd>Do what the card before this one on the path did. First on a path, it does nothing.</dd>
         <dt>Behind</dt>
-        <dd>Only while they have more cards on their mat than you have on yours.</dd>
+        <dd>Only while they have more face-up cards than you.</dd>
         <dt>When destroyed</dt>
         <dd>Happens for you as the card goes to your void, the pile of lost cards.</dd>
       </dl>
@@ -246,20 +276,6 @@
         {#each WORDS as id (id)}
           <CardFace card={getCard(id)} size="medium" width={138} />
         {/each}
-      </figure>
-    {/if}
-  </li>
-  <li>
-    <div class="text">
-      <h3>{terms.greatWork}s</h3>
-      <p>
-        Your <b>{terms.greatWork}</b> is how you win, and both are face up from the start. Build toward yours and
-        break theirs.
-      </p>
-    </div>
-    {#if diagrams}
-      <figure class="gw">
-        <CardFace card={getCard("grand-orrery")} size="medium" width={150} />
       </figure>
     {/if}
   </li>

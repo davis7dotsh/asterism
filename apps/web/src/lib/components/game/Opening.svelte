@@ -3,7 +3,7 @@
   import { cubicOut } from "svelte/easing";
   import { getCard } from "@asterism/game";
   import CardFace from "@asterism/card-art/CardFace.svelte";
-  import type { Table } from "#lib/game/table.svelte.ts";
+  import { type Table, touch } from "#lib/game/table.svelte.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
   import type { LookConfig } from "#lib/look.ts";
 
@@ -16,6 +16,7 @@
     onkeep,
   }: { table: Table; look: LookConfig; width: number; height: number; ratio: number; onkeep: () => void } = $props();
 
+  let keys = $derived(width > 560 && !touch);
   let hand = $derived(table.shown?.hand ?? []);
   let cols = $derived(width < 560 ? Math.min(3, hand.length) : hand.length);
   let rows = $derived(Math.ceil(hand.length / Math.max(1, cols)));
@@ -33,13 +34,14 @@
   });
 </script>
 
-<div class="opening" role="dialog" aria-label="Your opening hand" out:down>
+<div class="opening" role="dialog" aria-modal="true" aria-label="Your opening hand" tabindex="-1" out:down>
   <h2>Your opening hand</h2>
   <div class="cards" style:grid-template-columns="repeat({cols}, {cardW}px)">
     {#each hand as h, i (h.id)}
       <button
         type="button"
         class="card"
+        data-held={h.id}
         aria-label={getCard(h.def).name}
         in:deal|global={i}
         oncontextmenu={(e) => {
@@ -53,8 +55,8 @@
     {/each}
   </div>
   <div class="deeds">
-    <button type="button" class="ui-btn ui-big" onclick={() => table.mulligan()}>Redraw all{#if width > 560}<kbd>R</kbd>{/if}</button>
-    <button type="button" class="ui-btn ui-primary ui-big" onclick={onkeep}>Keep{#if width > 560}<kbd>Enter</kbd>{/if}</button>
+    <button type="button" class="ui-btn ui-big" onclick={() => table.mulligan()}>Redraw all{#if keys}<kbd>R</kbd>{/if}</button>
+    <button type="button" class="ui-btn ui-primary ui-big" onclick={onkeep}>Keep{#if keys}<kbd>Enter</kbd>{/if}</button>
   </div>
 </div>
 
@@ -62,6 +64,7 @@
   .opening {
     position: absolute;
     inset: 0;
+    outline: none;
     display: flex;
     flex-direction: column;
     align-items: center;

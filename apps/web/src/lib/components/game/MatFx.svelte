@@ -21,11 +21,12 @@
     | { readonly t: "snap"; readonly seg: Seg; readonly color: string }
     /** An effect goes off behind a card. */
     | { readonly t: "flash"; readonly at: Pt; readonly color: string; readonly k: number }
-    /** What it did, in words. `below`: there is no room over a card of the top row. */
+    /** What it did, in words, on the card itself. `line` 1 is under line 0. `cut`: another card speaks now. */
     | {
         readonly t: "label";
         readonly at: Pt;
-        readonly below: boolean;
+        readonly line: 0 | 1;
+        readonly cut?: boolean;
         readonly kind: EffectKind | null;
         readonly color: string;
         readonly text: string;
@@ -61,6 +62,7 @@
     moments,
     layer,
     geo,
+    flipped,
     look,
     detail,
     reduced,
@@ -68,6 +70,8 @@
     moments: ReadonlyArray<Moment>;
     layer: "under" | "over";
     geo: Geo;
+    /** The mat is turned round: what is up on it is down on screen. */
+    flipped: boolean;
     look: LookConfig;
     detail: "tiny" | "medium";
     reduced: boolean;
@@ -84,6 +88,11 @@
       const r = (20 + ((m.id * 17 + i * 29) % 26)) * (0.8 + m.k * 0.5);
       return { a: (a * 180) / Math.PI, r, d: ((i * 37) % 50) };
     });
+  /** Words near the side of a mat move in until all of them lie on the cloth. */
+  const inside = (x: number) => (node: HTMLElement) => {
+    const half = (node.firstElementChild instanceof HTMLElement ? node.firstElementChild.offsetWidth : 0) / 2 - 6;
+    node.style.left = `${half * 2 > geo.width ? geo.width / 2 : Math.max(half, Math.min(geo.width - half, x))}px`;
+  };
   const shards = Array.from({ length: 14 }, (_, i) => (i / 14) * Math.PI * 2);
 </script>
 
@@ -139,7 +148,7 @@
         <i style:width="{l / 2}px"></i><i class="far" style:width="{l / 2}px" style:left="{l / 2}px"></i>
       </span>
     {:else if m.t === "label"}
-      <b class={["label", { below: m.below, still: reduced }]} style:left="{m.at.x}px" style:top="{m.at.y + (m.below ? 1 : -1) * geo.h * 0.5}px" style:--c={m.color} style:--k={m.k} style:--ms="{m.ms}ms" style:--wait="{m.wait}ms">
+      <b class={["label", { cut: m.cut, still: reduced }]} {@attach inside(m.at.x)} style:left="{m.at.x}px" style:top="{m.at.y + (flipped ? -1 : 1) * geo.h * (m.line ? 0.14 : -0.12)}px" style:--c={m.color} style:--k={m.k} style:--ms="{m.ms}ms" style:--wait="{m.wait}ms">
         <span>{#if m.kind}{@html renderSymbol(m.kind, { color: m.color, size: 24 })}{/if}{m.text}</span>
       </b>
     {:else if m.t === "resonance"}
@@ -414,7 +423,7 @@
   .label {
     z-index: 8;
     font-family: var(--font-serif);
-    font-size: clamp(21px, calc(var(--w) * 0.29), 32px);
+    font-size: clamp(17px, calc(var(--w) * 0.26), 30px);
     line-height: 1;
     white-space: nowrap;
     font-variant-numeric: lining-nums;
@@ -424,7 +433,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    transform: translate(-50%, -112%);
+    transform: translate(-50%, -50%);
     padding: 3px 11px 5px 7px;
     border-radius: 6px;
     background: radial-gradient(closest-side, #0a0714eb 55%, #0a0714b8 80%, #0a071400);
@@ -435,8 +444,9 @@
     opacity: 0;
     animation: say var(--ms) cubic-bezier(0.2, 0.8, 0.2, 1) var(--wait) both;
   }
-  .label.below span {
-    transform: translate(-50%, 6%);
+  .label.cut {
+    opacity: 0;
+    transition: opacity calc(110ms * var(--pace));
   }
   .label :global(svg) {
     width: 0.92em;

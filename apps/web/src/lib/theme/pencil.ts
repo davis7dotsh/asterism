@@ -181,7 +181,7 @@ const CRC = Array.from({ length: 256 }, (_, k) => {
 });
 const u32 = (v: number) => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
 const chunk = (type: string, data: ReadonlyArray<number>) => {
-  const body = [...type].map((ch) => ch.charCodeAt(0)).concat(data);
+  const body = Array.from(type, (ch) => ch.charCodeAt(0)).concat(data);
   const crc = body.reduce((c, b) => (CRC[(c ^ b) & 255] ?? 0) ^ (c >>> 8), 0xffffffff) ^ 0xffffffff;
   return [...u32(data.length), ...body, ...u32(crc >>> 0)];
 };
@@ -881,7 +881,10 @@ export const edge = (color: string, o: EdgeOptions = {}) => {
 
 /** A stable seed from any string or number, so a drawing belongs to the thing it is drawn for. */
 export const seedOf = (key: string | number) =>
-  [...String(key)].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619), 2166136261) >>> 0;
+  Array.from(String(key)).reduce(
+    (h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619),
+    2166136261,
+  ) >>> 0;
 
 /** A background offset from any string or number, so neighbouring fills never show the same patch of a tile: `style:--px-at={at(id)}`. */
 export const at = (key: string | number) => {

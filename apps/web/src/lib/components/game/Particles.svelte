@@ -13,6 +13,7 @@
   import { KIND_COLOR } from "#lib/game/geo.ts";
   import { type Place, cardEl, placeOf, placeOfAnchor, placeOfCard } from "#lib/game/places.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
+  import { linksOf, pairKey } from "#lib/game/sky.ts";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { loadLook, ratioOf } from "#lib/look.ts";
   import { rng, tones } from "#lib/theme/pencil.ts";
@@ -582,6 +583,40 @@
     });
   };
 
+  /** Whether light can run from one card to the next: an effect may have carried one of them away. */
+  const linked = () => {
+    const v = table.shown;
+    const keys = new Set(v ? ([0, 1] as const).flatMap((mat) => linksOf(v, mat).map((l) => l.key)) : []);
+    return (a: CardId | undefined, b: CardId | undefined) => !!a && !!b && keys.has(pairKey(a, b));
+  };
+
+  /** The view may still be on its way to the mat that won, longer than planned on a slow machine. */
+  const atRest = async (card: CardId | undefined) => {
+    const pan = card === undefined ? null : cardEl(card)?.closest(".pan");
+    await Promise.allSettled(pan?.getAnimations().map((a) => a.finished) ?? []);
+  };
+  const crown = (cue: Extract<Cue, { t: "victory" }>) => {
+    const at = cue.cards.flatMap((c) => placeOfCard(c) ?? []);
+    if (!at.length) return;
+    const each = Math.min(70, (cue.ms * 0.55) / at.length);
+    const mid = { x: innerWidth / 2, y: innerHeight / 2 };
+    const few = Math.max(6, Math.floor(180 / at.length));
+    at.forEach((p, i) => {
+      const s = unit(p);
+      flare(p, "gold", Math.min(8, few), 20, 460, i * each, null, 4.6);
+      star(p.x, p.y, 64 * s, i % 2 ? "plain" : "gold", 420, i * each);
+      for (let j = 0; j < Math.min(5, few / 2); j++)
+        add({ x: p.x + wide(p.w * 0.5), y: p.y - p.h * 0.2, vx: wide(24), vy: (-60 - rand() * 90) * s, drag: 0.7, color: j % 2 ? "gold" : "plain", len: 13 * s, end: 5, thick: 4, life: 800 + rand() * 500, delay: i * each + rand() * 160, fade: 0.6 });
+      // Then every card gives its light to the middle, where the wheel will turn.
+      for (let j = 0; j < Math.min(9, few / 2); j++) {
+        const [x, y] = [p.x + wide(p.w * 0.4), p.y + wide(p.h * 0.4)];
+        add({ way: "curve", x, y, cx: (x + mid.x) / 2 - (y - mid.y) * 0.35, cy: (y + mid.y) / 2 + (x - mid.x) * 0.35, tx: mid.x + wide(10), ty: mid.y + wide(10), ease: (t) => t ** 2.4, color: j % 3 ? "gold" : "plain", len: 34, end: 52, thick: 7.4, life: 430, delay: Math.max(0, cue.ms - 470) + j * 22, rise: 0.15, fade: 0.05 });
+      }
+    });
+    star(mid.x, mid.y, 190, "gold", 620, cue.ms - 60);
+    star(mid.x, mid.y, 110, "plain", 420, cue.ms - 40);
+  };
+
   const hear = (cue: Cue) => {
     if (settings.pace === 0) return;
     if (settings.reduced) return quiet(cue);
@@ -597,12 +632,13 @@
       }
       case "charge": {
         const at = cue.path.map(placeOfCard);
+        const joined = linked();
         // Light runs the path from its end to its start.
         const n = Math.max(1, at.length - 1);
         const each = (cue.ms * 0.72) / n;
         for (let i = at.length - 1; i > 0; i--) {
           const [a, b] = [at[i], at[i - 1]];
-          if (a && b) run(a, b, "path", 4, Math.max(90, each * 1.5), (at.length - 1 - i) * each, unit(a));
+          if (a && b && joined(cue.path[i], cue.path[i - 1])) run(a, b, "path", 4, Math.max(90, each * 1.5), (at.length - 1 - i) * each, unit(a));
         }
         const start = at[0];
         if (start) {
@@ -625,11 +661,13 @@
         return;
       }
       case "resonance": {
-        const at = cue.path.flatMap((c) => placeOfCard(c) ?? []);
+        const path = cue.path.filter((c) => cardEl(c, "mat"));
+        const at = path.flatMap((c) => placeOfCard(c) ?? []);
+        const joined = linked();
         const each = (cue.ms * 0.62) / Math.max(1, at.length - 1);
         at.forEach((p, i) => {
           const prev = at[i - 1];
-          if (prev) run(prev, p, "gold", 5, Math.max(80, each * 1.4), (i - 1) * each, unit(p) * 1.25);
+          if (prev && joined(path[i - 1], path[i])) run(prev, p, "gold", 5, Math.max(80, each * 1.4), (i - 1) * each, unit(p) * 1.25);
           flare(p, i % 2 ? "gold" : "plain", 9, 16 + 3 * i, 380, i * each, null, 4.4);
         });
         const end = at.at(-1);
@@ -701,26 +739,7 @@
         return;
       }
       case "victory": {
-        if (!cue.mine) return;
-        const at = cue.cards.flatMap((c) => placeOfCard(c) ?? []);
-        if (!at.length) return;
-        const each = Math.min(70, (cue.ms * 0.55) / at.length);
-        const mid = { x: innerWidth / 2, y: innerHeight / 2 };
-        const few = Math.max(6, Math.floor(180 / at.length));
-        at.forEach((p, i) => {
-          const s = unit(p);
-          flare(p, "gold", Math.min(8, few), 20, 460, i * each, null, 4.6);
-          star(p.x, p.y, 64 * s, i % 2 ? "plain" : "gold", 420, i * each);
-          for (let j = 0; j < Math.min(5, few / 2); j++)
-            add({ x: p.x + wide(p.w * 0.5), y: p.y - p.h * 0.2, vx: wide(24), vy: (-60 - rand() * 90) * s, drag: 0.7, color: j % 2 ? "gold" : "plain", len: 13 * s, end: 5, thick: 4, life: 800 + rand() * 500, delay: i * each + rand() * 160, fade: 0.6 });
-          // Then every card gives its light to the middle, where the wheel will turn.
-          for (let j = 0; j < Math.min(9, few / 2); j++) {
-            const [x, y] = [p.x + wide(p.w * 0.4), p.y + wide(p.h * 0.4)];
-            add({ way: "curve", x, y, cx: (x + mid.x) / 2 - (y - mid.y) * 0.35, cy: (y + mid.y) / 2 + (x - mid.x) * 0.35, tx: mid.x + wide(10), ty: mid.y + wide(10), ease: (t) => t ** 2.4, color: j % 3 ? "gold" : "plain", len: 34, end: 52, thick: 7.4, life: 430, delay: Math.max(0, cue.ms - 470) + j * 22, rise: 0.15, fade: 0.05 });
-          }
-        });
-        star(mid.x, mid.y, 190, "gold", 620, cue.ms - 60);
-        star(mid.x, mid.y, 110, "plain", 420, cue.ms - 40);
+        if (cue.mine) void atRest(cue.cards[0]).then(() => crown(cue));
         return;
       }
       case "progress": {
@@ -732,26 +751,21 @@
         return;
       }
       case "turn": {
-        // Gold drawn across the mat that wakes, from the seam outward.
-        const cells = document.querySelectorAll<HTMLElement>(`[data-spot^="${cue.seat},"]:not([data-card])`);
-        const [a, b] = [cells[0], cells[cells.length - 1]];
-        if (!a || !b) return;
-        const [p, q] = [placeOf(a), placeOf(b)];
-        const [l, r] = [Math.min(p.x, q.x) - p.w / 2, Math.max(p.x, q.x) + p.w / 2];
-        const [t, h] = [Math.min(p.y, q.y) - p.h / 2, Math.abs(q.y - p.y) + p.h];
-        // Laid as shading is: slanted strokes side by side, the hand going across once.
-        const [cols, rows] = [26, 5];
-        // It passes under the cards: none of it is drawn over one.
-        const covers = [...document.querySelectorAll<HTMLElement>(`[data-spot^="${cue.seat},"][data-card]`)].map((el) => el.getBoundingClientRect());
-        for (let i = 0; i < cols * rows; i++) {
-          const x = l + ((r - l) * ((i % cols) + rand())) / cols;
-          const y = t + (h * (Math.floor(i / cols) + 0.15 + rand() * 0.7)) / rows;
-          const reach = h * 0.06;
-          if (covers.some((c) => x > c.left - reach && x < c.right + reach && y > c.top - reach && y < c.bottom + reach)) continue;
-          const u = (x - l) / (r - l) + (0.5 - (y - t) / h) * 0.12;
-          const front = cue.mine ? u : 1 - u;
-          add({ x, y, vx: (cue.mine ? 1 : -1) * 46, vy: 0, drag: 3, along: false, turn: -1.02 + wide(0.07), color: i % 5 ? "gold" : "plain", len: h * 0.11, end: h * 0.17, thick: 6, life: 380, delay: Math.max(0, front) * cue.ms * 0.62, alpha: cue.mine ? 0.62 : 0.3, rise: 0.22, fade: 0.62 });
-        }
+        // The gold braid of the mat that wakes catches light: from the seam outward, along its top and its foot.
+        const cloth = document.querySelector(`.cell[data-spot^="${cue.seat},"]`)?.closest(".pan")?.querySelector<HTMLElement>(".cloth");
+        if (!cloth) return;
+        const at = placeOf(cloth);
+        const r = cloth.getBoundingClientRect();
+        const hold: Hold = { el: cloth, x: r.left, y: r.top, dx: 0, dy: 0, seen: 0 };
+        // Your mat lies to the right of the seam, theirs to the left.
+        const out = cue.seat === table.bottom ? 1 : -1;
+        const [n, len] = [12, (at.w / 12) * 0.9];
+        for (let i = 0; i < n; i++)
+          for (const side of [-1, 1])
+            add({
+              x: at.x + out * at.w * ((i + 0.5) / n - 0.5) - out * 8, y: at.y + side * (at.h / 2 - 1), vx: out * 40, along: false, turn: 0,
+              color: i % 4 ? "gold" : "plain", len: len * 0.5, end: len, thick: 7, life: 260, delay: (i / n) * 300, alpha: cue.mine ? 1 : 0.7, rise: 0.25, fade: 0.6, hold,
+            });
         return;
       }
       case "trace":

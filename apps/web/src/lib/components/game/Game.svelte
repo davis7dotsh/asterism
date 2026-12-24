@@ -26,12 +26,13 @@
   import Peek from "./Peek.svelte";
   import PlayerHead from "./PlayerHead.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
-  import { Table } from "#lib/game/table.svelte.ts";
+  import { Table, touch } from "#lib/game/table.svelte.ts";
   import { AUTO_END_MS, Helm } from "#lib/game/helm.svelte.ts";
   import { HUD_VARS } from "#lib/game/hud.ts";
   import { peekBox } from "#lib/game/peek.ts";
   import { connectSound } from "#lib/game/sound.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
+  import { cellBox } from "#lib/game/geo.ts";
   import { type TableView, tableLayout } from "#lib/game/layout.ts";
   import { loadMirror, ratioOf, type LookConfig } from "#lib/look.ts";
   import { ICONS, TABLE_VARS, cardRings } from "#lib/game/marks.ts";
@@ -83,7 +84,6 @@
     { value: "settings", label: "Settings" },
   ] as const;
   const mirror = loadMirror();
-  const touch = matchMedia("(pointer: coarse)").matches;
 
   let view = $derived(table.shown);
   let near = $derived(table.bottom);
@@ -167,12 +167,17 @@
   let wanted = $derived.by((): TableView | null => {
     if (!view || table.animating) return null;
     const ids = table.promptCards;
-    const spots = [...table.promptSpots, ...table.playSpots];
+    // An upright card may also go face down onto their mat: allowed, but no reason to leave yours
+    // unless a play there is waiting (Cairn).
+    const m = table.mode;
+    const own = m.t === "play" && m.placement !== "down" && !view.players[near].hexPlays ? table.playSpots.filter((s) => s.mat === near) : [];
+    const spots = [...table.promptSpots, ...(own.length ? own : table.playSpots)];
     const has = (seat: Seat) => spots.some((s) => s.mat === seat) || view.mats[seat].some((s) => s && ids.has(s.id));
     const [f, n] = [has(far), has(near)];
-    if (f || n) return f && n ? "both" : f ? "far" : "near";
+    // In the middle of an invoke the path stays in the picture with what it reaches.
+    if (f || n) return f && (n || view.resolving) ? "both" : f ? "far" : "near";
     // Flipping and tracing are done on your own.
-    return table.mode.t === "invoke" || table.mode.t === "flip" ? "near" : null;
+    return m.t === "invoke" || m.t === "flip" ? "near" : null;
   });
   $effect(() => {
     const want = wanted;
@@ -188,6 +193,8 @@
   // Nothing plays and nothing is asked: their turn is watched from above, yours from where you chose.
   $effect(() => {
     if (!L.views || !view || view.winner !== null || table.seat === null || table.animating || wanted) return;
+    // An invoke that waits on a choice is not over: one move out, and one back when it is.
+    if (view.resolving) return;
     if (held) return;
     const to = table.myTurn || !settings.now.follow ? home : "both";
     if (to === camera) return;
@@ -209,10 +216,10 @@
     const at = view && i?.id && i.over !== undefined ? view.mats[i.over].findIndex((s) => s?.id === i.id) : -1;
     const col = i?.over === far && mirror ? cols - 1 - (at % cols) : at % cols;
     const right = at >= 0 && alone ? col < cols / 2 : i?.over !== near;
-    const h = L.stage.h;
+    const { y, h } = L.short ? { y: 6, h: L.H - 12 } : L.stage;
     const card = Math.min(L.W * 0.3, (h - 24) / ratio, (L.stage.w - 12) / 2 - 302);
     const w = Math.min((L.stage.w - 12) / 2, card + 330);
-    return { x: right ? L.stage.x + L.stage.w - w : L.stage.x, y: L.stage.y, w, h, card };
+    return { x: right ? L.stage.x + L.stage.w - w : L.stage.x, y, w, h, card };
   });
   let peek = $derived(
     table.inspected && !table.inspected.pinned && view
@@ -229,17 +236,52 @@
     if (!L.views) return detailFor(L.geo.w * L.scale);
     return camera === "both" ? ("tiny" as const) : detailFor(L.geo.w * L.scale);
   });
-  /** Where the path preview opens: over their mat, or on the side of yours the constellation is not on. */
+  let previewH = $state(0);
+  /** The corner the path preview is in now. Not state: only read to stay there. */
+  let corner: string | null = null;
+  /**
+   * Where the path preview opens: over their mat, or in the corner of yours where it hides the
+   * least of the path, then of the constellation. It stays put until another corner is better.
+   */
   let previewBox = $derived.by(() => {
     const m = table.mode;
-    if (!alone || !view || m.t !== "invoke")
-      return { x: L.far.cloth.x, w: L.far.cloth.w, bottom: L.H - L.far.cloth.y - L.far.cloth.h, max: L.far.cloth.h };
-    const cards = new Set(table.invokeGroup?.cards ?? m.path);
-    const xs = view.mats[near].flatMap((s, i) => (s && cards.has(s.id) ? [i % cols] : []));
-    const left = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length) >= (cols - 1) / 2;
-    const w = Math.min(400, L.stage.w / 3);
-    return { x: left ? L.stage.x : L.stage.x + L.stage.w - w, w, bottom: L.H - L.stage.y - L.stage.h, max: L.stage.h };
+    if (!alone || !view || m.t !== "invoke") {
+      corner = null;
+      const { x, y, w, h } = L.far.cloth;
+      return { x, w, top: null, bottom: L.H - y - h, max: h };
+    }
+    // Beside the mat, where there is room for it.
+    const bare = L.near.cloth.x - L.stage.x;
+    const w = bare >= 200 ? Math.min(300, bare) : Math.min(300, L.stage.w / 3);
+    const h = Math.max(previewH, 90);
+    const path = new Set(table.shownPath);
+    const kin = new Set(table.invokeGroup?.cards ?? []);
+    const boxes = view.mats[near].flatMap((s, i) => {
+      if (!s || !kin.has(s.id)) return [];
+      const b = cellBox(L.geo, { x: i % cols, y: Math.floor(i / cols) });
+      return [{ x: L.near.grid.x + b.x, y: L.near.grid.y + b.y, on: path.has(s.id) }];
+    });
+    const places = (["right bottom", "left bottom", "right top", "left top"] as const).map((id) => {
+      const x = id.startsWith("left") ? L.stage.x : L.stage.x + L.stage.w - w;
+      const y = id.endsWith("top") ? L.stage.y : L.stage.y + L.stage.h - h;
+      const hid = boxes.filter((b) => b.x < x + w && b.x + L.geo.w > x && b.y - 16 < y + h && b.y + L.geo.h > y);
+      const cost = hid.filter((b) => b.on).length * 100 + hid.length;
+      return { id, x, cost };
+    });
+    const best = places.reduce((a, b) => (b.cost < a.cost || (b.cost === a.cost && b.id === corner) ? b : a));
+    // Hiding one more card of the rest of the constellation is not worth a jump.
+    const here = places.find((p) => p.id === corner);
+    const at = here && here.cost - best.cost < 100 ? here : best;
+    corner = at.id;
+    const foot = L.H - L.stage.y - L.stage.h;
+    return { x: at.x, w, ...(at.id.endsWith("top") ? { top: L.stage.y, bottom: null } : { top: null, bottom: foot }), max: L.stage.h };
   });
+  /** The newest step, and what it brings, is always in view. */
+  const toEnd = (node: HTMLElement) => {
+    void table.shownPath;
+    void previewH;
+    void tick().then(() => (node.scrollTop = node.scrollHeight));
+  };
 
   /** Your opening hand is laid out to be read, once, before your first move. */
   let opening = $derived(table.canMulligan && !helm.kept && !table.animating && winner === null);
@@ -300,8 +342,10 @@
     }
     if (swallow) e.stopPropagation();
   };
-  const onafter = (e: Event) => {
-    if (!swallow) return;
+  const onafter = (e: MouseEvent) => {
+    // A click made with the keyboard is a press of its own.
+    if (!swallow || (e.type === "click" && e.detail === 0)) return;
+    if (e.type === "click") swallow = false;
     e.stopPropagation();
     e.preventDefault();
   };
@@ -408,6 +452,8 @@
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (helm.ending) stay = true;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // Held down, a key means its first press only, unless it moves along something.
+    if (e.repeat && !ARROWS[key] && key !== "a" && key !== "d") return;
     if (key === "m") return settings.set({ muted: !settings.now.muted });
     // A dialog is open: only its own keys work, never a game action behind it.
     if (help || table.finale || drawer) {
@@ -439,6 +485,14 @@
     }
     if (press(key, e.shiftKey)) e.preventDefault();
   };
+
+  /** The opening hand is a dialog, but the corner menu beside it still answers. */
+  const openingModal = (node: HTMLElement) => {
+    const close = modal(node);
+    const button = node.parentElement?.querySelector<HTMLElement>(".menubtn");
+    if (button) button.inert = false;
+    return close;
+  };
 </script>
 
 <svelte:window bind:innerWidth={vw} bind:innerHeight={vh} onkeydown={onkey} />
@@ -465,7 +519,7 @@
     >
       {#each [{ seat: far, box: L.far, flipped: mirror }, { seat: near, box: L.near, flipped: false }] as m (m.seat)}
         <div class="headwrap" style:left="{m.box.head.x}px" style:top="{m.box.head.y}px">
-          <PlayerHead {table} seat={m.seat} width={m.box.head.w} height={m.box.head.h} compact={!L.wide} mirrored={L.wide && m.seat === near} />
+          <PlayerHead {table} seat={m.seat} width={m.box.head.w} height={m.box.head.h} compact={!L.wide} short={L.short} mirrored={L.wide && m.seat === near} />
         </div>
         <div class="pan" bind:this={pans[m.seat === near ? "near" : "far"]} inert={L.views && camera === (m.seat === near ? "far" : "near")}>
           <!-- Your side is always the blue cloth, whichever seat you hold. -->
@@ -478,7 +532,7 @@
             won={winner === m.seat}
           />
           <div class="matwrap" style:left="{m.box.grid.x}px" style:top="{m.box.grid.y}px">
-            <Mat {table} mat={m.seat} geo={L.geo} flipped={m.flipped} {look} detail={matDetail} />
+            <Mat {table} mat={m.seat} geo={L.geo} flipped={m.flipped} {look} detail={matDetail} scale={L.scale} />
           </div>
         </div>
       {/each}
@@ -500,13 +554,13 @@
       <div class="shelf" style:top="{L.shelf.y}px" style:height="{L.shelf.h}px"></div>
 
       <div class="dockwrap" style:left="{L.dock.x}px" style:top="{L.dock.y}px">
-        <Dock {table} {helm} width={L.dock.w} height={L.dock.h} compact={!L.wide} {touch} />
+        <Dock {table} {helm} width={L.dock.w} height={L.dock.h} compact={!L.wide} short={L.short} />
       </div>
       <ActionBox {helm} main={L.act.main} side={L.act.side} compact={!L.wide} />
 
       {#if table.seat !== null}
         <div class="handwrap" style:left="{L.hand.x}px" style:top="{L.hand.y}px">
-          <Hand {table} {look} box={L.hand} W={L.W} scale={L.scale} {lift} detail={detailFor(L.hand.cardW * L.scale)} />
+          <Hand {table} {look} box={L.hand} W={L.W} scale={L.scale} {lift} brief={L.views && camera === "both"} detail={detailFor(L.hand.cardW * L.scale)} />
         </div>
       {/if}
 
@@ -564,7 +618,7 @@
       {/if}
 
       {#if opening}
-        <div class="overlay opened" style:left="0" style:width="{L.W}px" style:top="{L.wide ? L.stage.y : 0}px" style:height="{L.wide ? L.H - L.stage.y : L.H}px">
+        <div class="overlay opened" {@attach openingModal} style:left="0" style:width="{L.W}px" style:top="{L.wide ? L.stage.y : 0}px" style:height="{L.wide ? L.H - L.stage.y : L.H}px">
           <Opening {table} {look} width={L.W} height={L.wide ? L.H - L.stage.y : L.H} {ratio} onkeep={() => (helm.kept = true)} />
         </div>
       {/if}
@@ -586,43 +640,54 @@
       {#if table.mode.t === "invoke"}
         <!-- The path preview rises from the shelf beside the path; nothing else may cover it. -->
         {@const p = previewBox}
-        <div class={["preview", { through: alone }]} style:left="{p.x}px" style:bottom="{p.bottom}px" style:width="{p.w}px" style:max-height="{p.max}px">
+        <div
+          class={["preview", { through: alone }]}
+          bind:offsetHeight={previewH}
+          {@attach toEnd}
+          style:left="{p.x}px"
+          style:top={p.top === null ? null : `${p.top}px`}
+          style:bottom={p.bottom === null ? null : `${p.bottom}px`}
+          style:width="{p.w}px"
+          style:max-height="{p.max}px"
+        >
           <InvokePreview {table} size={L.wide ? 15 : 14} />
         </div>
       {/if}
 
       {#if drawer}
-        <div class="scrim" role="presentation" onpointerdown={() => (drawer = false)}></div>
-        <aside class="drawer" aria-label="Menu">
-          <div class="drawer-top">
-            {@render menu?.()}
-            <button type="button" class="close" aria-label="Close menu" onclick={() => (drawer = false)}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d={ICONS.close.d} /><path d={ICONS.close.again} class="again" /></svg>
-            </button>
+        <div class="behind" {@attach modal}>
+          <div class="scrim" role="presentation" onpointerdown={() => (drawer = false)}></div>
+          <div class="drawer" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1">
+            <div class="drawer-top">
+              {@render menu?.()}
+              <button type="button" class="close" aria-label="Close menu" onclick={() => (drawer = false)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d={ICONS.close.d} /><path d={ICONS.close.again} class="again" /></svg>
+              </button>
+            </div>
+            <div class="drawer-actions">
+              <button
+                type="button"
+                class="ui-btn"
+                onclick={() => {
+                  drawer = false;
+                  help = true;
+                }}>How to play{#if !touch}<kbd>?</kbd>{/if}</button>
+              <span class="turnno">Turn {Math.ceil(view.turn / 2)}</span>
+            </div>
+            <div class="pages"><Seg label="Page" size="sm" options={PAGES} value={page} onchange={(p) => (page = p)} /></div>
+            <div class="drawer-page">
+              {#if page === "log"}
+                <Log lines={table.log} {near} size={15} />
+              {:else}
+                <SettingsPanel />
+              {/if}
+            </div>
           </div>
-          <div class="drawer-actions">
-            <button
-              type="button"
-              class="ui-btn"
-              onclick={() => {
-                drawer = false;
-                help = true;
-              }}>How to play{#if !touch}<kbd>?</kbd>{/if}</button>
-            <span class="turnno">Turn {Math.ceil(view.turn / 2)}</span>
-          </div>
-          <div class="pages"><Seg label="Page" size="sm" options={PAGES} value={page} onchange={(p) => (page = p)} /></div>
-          <div class="drawer-page">
-            {#if page === "log"}
-              <Log lines={table.log} {near} size={15} />
-            {:else}
-              <SettingsPanel />
-            {/if}
-          </div>
-        </aside>
+        </div>
       {/if}
 
       {#if table.finale && winner !== null && !help}
-        <Finale {table} {look} {ratio} height={L.H} compact={!L.wide} ondone={() => (table.finale = false)} />
+        <Finale {table} {look} {ratio} width={L.W} height={L.H} compact={!L.wide} ondone={() => (table.finale = false)} />
       {/if}
 
       {#if help}
@@ -800,7 +865,13 @@
     z-index: 74;
     background: var(--tx-veil) #05040a66;
   }
+  .behind {
+    position: absolute;
+    inset: 0;
+    z-index: 74;
+  }
   .drawer {
+    outline: none;
     position: absolute;
     right: 0;
     top: 0;

@@ -77,7 +77,7 @@ export const Condition = Schema.Union([
   Schema.Struct({ if: Schema.Literal("endsPath"), n: Schema.Int }),
   /** The step onto this card crossed at least `n` empty cells (never the first card or a reveal). */
   Schema.Struct({ if: Schema.Literal("leap"), n: Schema.Int }),
-  /** The opponent has more cards on their mat than you have on yours. */
+  /** The opponent has more face-up cards than you. */
   Schema.Struct({ if: Schema.Literal("behind") }),
 ]);
 export type Condition = typeof Condition.Type;
@@ -99,6 +99,8 @@ export const Target = Schema.Union([
     /** Only lesser cards qualify. */
     lesser: Schema.optionalKey(Schema.Boolean),
     zone: Schema.optionalKey(Zone),
+    /** Only cards on the row or column through this card (`cross`: on either). */
+    scope: Schema.optionalKey(Schema.Literals(["row", "column", "cross"])),
   }),
   /** Every matching card, no choice. */
   Schema.Struct({
@@ -409,6 +411,8 @@ export const Frame = Schema.Struct({
   resonates: Schema.optionalKey(Schema.Boolean),
   /** The first frame of an echo: the card being copied. */
   echoes: Schema.optionalKey(CardId),
+  /** On a card's "flip this face down": the card has acted, so the flip is due. */
+  owed: Schema.optionalKey(Schema.Boolean),
 });
 export type Frame = typeof Frame.Type;
 
@@ -518,6 +522,8 @@ export const SkipReason = Schema.Literals([
   "gone",
   "warded",
   "handFull",
+  /** A card that did nothing does not turn itself face down. */
+  "idle",
 ]);
 export type SkipReason = typeof SkipReason.Type;
 

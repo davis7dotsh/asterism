@@ -402,6 +402,7 @@
     .foes {
       grid-template-columns: minmax(0, 1fr);
       --tile-h: 54px;
+      --tile-art: 60px;
     }
   }
 </style>

@@ -23,6 +23,8 @@ export type TableView = "far" | "both" | "near";
 
 export type TableLayout = {
   readonly wide: boolean;
+  /** A phone on its side: one line of score, and everything drawn large enough for a finger. */
+  readonly short: boolean;
   /** Whether one mat can be looked at alone. Tall windows always show both. */
   readonly views: boolean;
   /** Everything between the score lines and the bottom band. */
@@ -116,20 +118,24 @@ export const tableLayout = (o: {
   const wide = vh <= vw * 1.08;
 
   if (wide) {
-    const scale = Math.min(vw / 1280, vh / 720);
+    // Scaled like a desktop a phone on its side would be unreadable. It gets fewer pixels of its own instead.
+    const short = vh < 500;
+    const scale = short
+      ? Math.max(0.74, Math.min(vh / 488, vw / 1040))
+      : Math.min(vw / 1280, vh / 720);
     const W = vw / scale;
     const H = vh / scale;
     // Cards are taller than wide, so the rows of a mat nearly fill a wide screen: every
     // pixel of height spent here comes straight out of the mats. Keep these tight.
     const PAD = 6;
-    const HEAD = 56;
+    const HEAD = short ? 42 : 56;
     const CLOTH = 8;
     const SEAM = 12;
     const GAP = 3;
-    const BOTTOM = 112;
+    const BOTTOM = short ? 102 : 112;
     const MENU = 40;
-    const DOCK = 372;
-    const ACT = 172;
+    const DOCK = short ? 330 : 372;
+    const ACT = short ? 160 : 172;
     const SWITCH = 198;
     const colW = (W - PAD * 2 - SEAM) / 2;
     const clothY = PAD + HEAD + GAP;
@@ -169,7 +175,7 @@ export const tableLayout = (o: {
     const menu = at(W - PAD - MENU, PAD, MENU, MENU);
     // The view switch sits between the two score lines, which are the same width.
     const headW = (menu.x - 10 - far0 - SWITCH - 20) / 2;
-    const switcher = at(far0 + headW + 10, PAD + 3, SWITCH, 34);
+    const switcher = at(far0 + headW + 10, short ? PAD : PAD + 3, SWITCH, short ? 40 : 34);
     const side = (x: number, cx: number, head: Box): Side => ({
       col: at(x, PAD, colW, H - PAD * 2),
       cloth: at(cx, cy, clothW, clothH),
@@ -188,6 +194,7 @@ export const tableLayout = (o: {
     const actX = W - PAD - ACT;
     return {
       wide,
+      short,
       views: true,
       scale,
       W,
@@ -199,7 +206,9 @@ export const tableLayout = (o: {
       switcher,
       shelf: at(0, bottomY, W, room),
       dock: at(far0 + 4, bottomY + 2, DOCK, room - 6),
-      act: { side: at(actX, bottomY + 8, ACT, 32), main: at(actX, bottomY + 45, ACT, 58) },
+      act: short
+        ? { side: at(actX, bottomY + 5, ACT, 40), main: at(actX, bottomY + 49, ACT, 48) }
+        : { side: at(actX, bottomY + 8, ACT, 32), main: at(actX, bottomY + 45, ACT, 58) },
       // The hand takes everything between the dock and the buttons, so a big hand still fits whole.
       hand: {
         ...at(handX, bottomY + 8, actX - 14 - handX, room - 8),
@@ -223,7 +232,7 @@ export const tableLayout = (o: {
   const HEAD = 52;
   const CALL = 6;
   const CLOTH = 10;
-  const PANEL = 130;
+  const PANEL = 136;
   const ACT = 132;
   const handW = (w: number) => Math.min(104, Math.max(72, w * 1.7));
   const handStrip = (w: number) => handW(w) * ratio + 14;
@@ -253,13 +262,14 @@ export const tableLayout = (o: {
   const dock = at(PAD, y + 4, W - PAD * 2, PANEL - 4);
   const act = {
     main: at(W - PAD - ACT, y + 6, ACT, 42),
-    side: at(W - PAD - ACT, y + 52, ACT, 30),
+    side: at(W - PAD - ACT, y + 51, ACT, 38),
   };
   y += PANEL + spare * 0.3;
   const hw = handW(w);
   const col = at(PAD, PAD, W - PAD * 2, H - PAD * 2);
   return {
     wide,
+    short: false,
     views: false,
     stage: at(x, farCloth.y, clothW, nearCloth.y + clothH - farCloth.y),
     switcher: at(0, 0, 0, 0),

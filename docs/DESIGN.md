@@ -39,7 +39,7 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
   - The offering, once a turn, only while your opponent has at least 2 more face-up cards than you: put two cards from your hand under your deck to play one more.
   - Instead of playing, you may flip one of your face-down cards face up (OPEN: flipping is free).
   - Invoke each constellation at most once per turn. A card that was part of an invoked constellation is spent until your next turn; a constellation containing any spent card cannot be invoked. Cards played this turn can be invoked this turn. Only one path a turn may be a single card.
-  - Resonance: the last card of a path of 4 or more cards resolves a second time, except effects that harm the enemy.
+  - Resonance: the last card of a path of 4 or more cards resolves a second time, except effects that harm the enemy. A card that turned itself face down does not.
 - Reversed (OPEN): the card is rotated 180°, so its ports swap north↔south and east↔west. It uses its reversed effect if it has one, otherwise its normal effect.
 - Invoke resolution (OPEN): default is every card on the path resolves in order from start to end. Alternative: only the end card resolves, and path cards contribute passive boosts.
 - Path length (OPEN): default is power = maximum number of jumps, so a constellation with 0 power can still activate a single card. Alternative: power = maximum number of cards.
@@ -50,11 +50,11 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 ## Card and effect design rules
 
 - Lesser effect text ≤ 60 characters. Major ≤ 140. Great Work ≤ 120. Enforced by a test over the card pool.
-- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …", "Ends a path of N+: …", "Leap N+: …" or "Behind: …"; "When destroyed: …" is the one thing a card does off the path. "Your cards" / "enemy cards" mean the cards on your / your opponent's mat; a card that names neither face can target either. Great Work text is generated from its goal, so the numbers cannot drift.
+- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …", "Ends a path of N+: …", "Leap N+: …" or "Behind: …"; "When destroyed: …" is the one thing a card does off the path. "Your cards" are your own on your mat and "enemy cards" are your opponent's, on either mat; a card that names neither face can target either. A card that turns itself face down says so in the same sentence as what it pays for. Great Work text is generated from its goal, so the numbers cannot drift.
 - Effects are built from a small set of typed primitives, so the UI can colour code and preview them: draw, search by tag, move (or slide), swap, rotate, flip, destroy, return to hand, ward, extra play, play onto the enemy mat, extend path, discard, take back from the void, repeat the card before, mark. At most one counter type exists in the whole game.
 - Each effect has a `kind` for colour coding: `gain` (draw, search, extra play), `shape` (move, swap, rotate, flip own), `harm` (destroy, discard, disrupt opponent), `guard` (ward, protect), `mark` (counters).
 - Suits (4, invented, not tarot): Ember, Tide, Root, Veil. A name's suit variants share the base effect and differ in ports, power, or a small twist.
-- Great Works should pull decks in different directions (one wide constellation, one long path, many small constellations, tag concentration, attrition, ...), be achievable in roughly 10–16 turns per player against a reasonable opponent, and be disruptable.
+- Great Works should pull decks in different directions (one wide constellation, one long path, several separate constellations, tag concentration, attrition, ...), be achievable in roughly 10–16 turns per player against a reasonable opponent, and be disruptable.
 
 ## Look
 
@@ -71,7 +71,9 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 - Some major cards flip themselves face down after firing. Effects that flip your own cards up only work on lesser cards, and land them upright; only the flip action lets you choose reversed.
 - Reveal: an effect that happens once when its owner flips the card from face down to face up (by the flip action or an effect). It is separate from the normal effect, which still needs an invoke. Playing a card face up does not reveal it.
 - The void is each player's public pile of lost cards: destroyed, discarded and played-over cards go to their owner's void.
-- Every prompt can be skipped, so every number of targets on a card means "up to".
+- Every prompt can be skipped, so every number of targets on a card means "up to". Skipping a discard leaves the card to chance.
+- "Flip this face down" is paid for acting. A card that did nothing (every choice skipped, nothing it could touch, a full hand) stays face up; a hit stopped by a ward still pays.
+- Declining a move, swap, ward or sigil also declines its repeats, by an echo or by resonance, on that path. "Skip the rest" is still there for everything else.
 - Seat 0 starts and does not draw on turn 1. 30 turns per player without a winner is a draw.
 - Full card list, Great Works, preset decks and every `RulesConfig` option: `packages/game/README.md` and `packages/game/src`.
 
@@ -107,29 +109,34 @@ New rules (the ones with a name in brackets are `RulesConfig` options):
 
 Card principles this pass settled:
 
-- Harm is a trade. A card that flips or destroys a face-up enemy card turns itself face down as well, so doing it again costs a play. A free flip every turn cancels the other player's one play and is a lock, whoever holds it; hand play showed this from both sides. Only a 5th+ position repeats for free.
-- An extra play is a loan. Threshold, Far Lantern (veil), The Ferryman and The Ninefold Gate all turn themselves face down.
-- Enemy cards mostly slide instead of moving anywhere. A slide can be read off the board beforehand, and often leaves the link standing. The Tidemother still moves freely, once per reload.
+- Harm is a trade. A card that flips or destroys a face-up enemy card, and The Hollow Crown when it reverses one, turns itself face down as well, so doing it again costs a play. A free flip every turn cancels the other player's one play and is a lock, whoever holds it; hand play showed this from both sides. Only a 5th+ position repeats for free.
+- Raising is a trade too. The Dawnbells, Shroud (veil) reversed and The Pale Lantern go face down when they turn cards up. While they stayed up they reloaded harm for nothing: The Buried Road, a Dawnbell and Ashfall (veil) destroyed a card on eight turns running.
+- An extra play is a loan. Threshold, Far Lantern (veil), Empty Chair, The Ferryman and The Ninefold Gate all turn themselves face down.
+- A ward that comes back every turn needs a path. The Hedge Charms and Saltlines ward on 3rd+: from any position they kept three quarters of a spread warded, and harm did little but break wards.
+- One effect touches at most two enemy cards of the player's choice (The Eclipse), and The Tidemother moves one. Each flipped card costs its owner a whole play, so a full row for one reload was no trade. The Wildfires still take a whole line, on 4th+.
+- Enemy cards mostly slide instead of moving anywhere. A slide can be read off the board beforehand, and often leaves the link standing. The Tidemother still moves one freely, once per reload.
 - Discards never repeat off a short path: they emptied hands faster than a turn's draw could fill them.
 - Power follows ports: 0 on four, mostly 1 on two or three, up to 2 on a dead end. A wide web needs bright dead ends hung on it before one path can walk it.
-- Echo (Lodestone) repeats the card before it. Recovery (Driftwood, The Ferryman) keeps the void from being final. "Behind:" (Empty Chair) and "When destroyed:" (Cinder Vow) answer being hit.
+- Echo (Lodestone) repeats the card before it. Recovery (Driftwood, The Ferryman) keeps the void from being final. "Behind:" (Empty Chair) and "When destroyed:" (Cinder Vow) answer being hit. "Behind" counts face-up cards, the same measure the offering uses, so being flipped down counts.
+- The Choir of Lamps asks for 3 constellations of 4+, not 6 pairs. With pairs its paths were two cards long and it never resonated; now each of its lamps is a path that does.
+- The Unbroken Horizon's progress counts columns and cards together (18 steps), as The Four Winds counts corners and cards, so both halves of the goal show.
 - `extendPath` lives on Plumb Line (tide): invoke it alone, then take the longer walk elsewhere.
 
 Bots are now three levels (see `packages/game/README.md`). All numbers come from Sharp against itself.
 
 | | Before | After |
 | --- | --- | --- |
-| Win rate by deck | 40 to 59% | 43 to 55% |
-| Median turns per player (p10, p90) | 10 (7, 17) | 11 (9, 15) |
+| Win rate by deck | 40 to 59% | 46 to 52% |
+| Median turns per player (p10, p90) | 10 (7, 17) | 13 (10, 20) |
 | Fastest win | turn 4 by hand | turn 7 |
-| Turn-cap draws | 3% | 0.2% |
-| First player wins | 53% | 50% |
-| Loser's progress at the end | 51% | 73% |
-| Cards per path | 2.10 | 3.14 |
-| Single-card paths | about half | 18% |
+| Turn-cap draws | 3% | 2% |
+| First player wins | 53% | 55% |
+| Loser's progress at the end | 51% | 70% |
+| Cards per path | 2.10 | 3.39 |
+| Single-card paths | about half | 16% |
 
-Before: 448 games with the old greedy bot. After: 2,688 games with Sharp, whose first version already beat that bot 99 to 13 in mirrored games.
+Before: 448 games with the old greedy bot. After: 2,688 games with Sharp (the last four rows from 1,344 of them), whose first version already beat that bot 99 to 13 in mirrored games. Making raising and warding cost something added about two turns to a game.
 
-Targets: Grand Orrery 11 cards, Choir of Lamps 6 constellations of 2+, Moonwell 10 Moon cards, Unmaking 10 in the opposing void, Pilgrim's Road a path of 10, Sealed Vault 23 sigils, Unbroken Horizon 10 cards over all 8 columns, Four Winds all 4 corners in a constellation of 10+.
+Targets: Grand Orrery 11 cards, Choir of Lamps 3 constellations of 4+, Moonwell 9 Moon cards, Unmaking 10 in the opposing void, Pilgrim's Road a path of 10, Sealed Vault 22 sigils, Unbroken Horizon 10 cards over all 8 columns, Four Winds all 4 corners in a constellation of 10+.
 
-Still open: the head-to-head table is lumpier than the totals (Horizon beats Choir 72%, Choir beats The Unmaking 76%). The Sealed Vault fills each new card within a turn or two, so it feels faster than its win rate says.
+Still open: the head-to-head table is lumpier than the totals (Choir beats The Unmaking 71%, The Unmaking beats the Vault 71%, Winds beats Horizon 73%). The Sealed Vault fills each new card within a turn or two, so it feels faster than its win rate says.

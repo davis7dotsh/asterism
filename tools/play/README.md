@@ -38,7 +38,7 @@ vp run play -- wait -s p2                         # blocks until it is P2's move
 vp run play -- bot --once -s p2                   # let Sharp play the whole of P2's turn (--bot gentle|steady|sharp|random)
 vp run play -- pick c3 -s p1                      # answer a prompt (cell, id:<id>, or a name for searches); or: skip
 vp run play -- mulligan -s p1                      # redraw the opening hand, before anything else
-vp run play -- offer wick 3 -s p1                 # two hand cards under the deck for one more play, when behind
+vp run play -- offer wick 3 -s p1                 # two hand cards under the deck for one more play, while they have 2+ more face up
 vp run play -- skip --rest -s p1                  # decline every later choice of this path
 vp run play -- do '{"type":"endTurn"}' -s p1      # any engine Action as JSON
 

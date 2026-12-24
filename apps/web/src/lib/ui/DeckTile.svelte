@@ -68,7 +68,7 @@
     display: grid;
     grid-template-columns: var(--tile-art, 86px) minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
+    gap: var(--tile-gap, 10px);
     height: var(--tile-h, 84px);
     min-width: 0;
     padding: 0 var(--sp-2) 0 0;
@@ -102,8 +102,17 @@
     flex-direction: column;
     gap: 3px;
   }
+  .name,
+  .note {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: break-word;
+  }
   .name {
-    font-size: 16px;
+    font-size: var(--tile-name, 16px);
     font-weight: 600;
     line-height: 1.2;
   }

@@ -82,7 +82,12 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       case "constellationSize":
         return Math.max(0, ...constellations(board, seat).map((c) => c.cards.length));
       case "constellationCount":
-        return constellations(board, seat).filter((c) => c.cards.length >= goal.size).length;
+        // In cards, so a constellation on its way shows: the biggest `n`, each up to `size`.
+        return constellations(board, seat)
+          .map((c) => Math.min(c.cards.length, goal.size))
+          .sort((a, b) => b - a)
+          .slice(0, goal.n)
+          .reduce((sum, held) => sum + held, 0);
       case "constellationTag": {
         const tagged = new Set(
           mat.flatMap((s) => (s && getCard(s.def).tags.includes(goal.tag) ? [s.id] : [])),
@@ -105,14 +110,12 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       case "sigils":
         return mat.reduce((n, s) => n + (s?.face === "up" ? s.sigils : 0), 0);
       case "constellationColumns": {
-        // Counted in columns; the last one only counts once the constellation is big enough.
-        const need = columnsNeeded(board.config, goal.n);
+        // Two things to gather, counted together as for the corners: columns, and cards.
         return Math.max(
           0,
-          ...constellations(board, seat).map((c) => {
-            const { columns } = spanOf(board, seat, c.cards);
-            return c.cards.length >= goal.size ? columns : Math.min(columns, need - 1);
-          }),
+          ...constellations(board, seat).map(
+            (c) => spanOf(board, seat, c.cards).columns + Math.min(c.cards.length, goal.size),
+          ),
         );
       }
       case "corners": {
@@ -126,8 +129,10 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
     goal.type === "corners"
       ? goal.n + goal.size
       : goal.type === "constellationColumns"
-        ? columnsNeeded(board.config, goal.n)
-        : goal.n;
+        ? columnsNeeded(board.config, goal.n) + goal.size
+        : goal.type === "constellationCount"
+          ? goal.n * goal.size
+          : goal.n;
   return { current, target };
 };
 
@@ -162,7 +167,8 @@ export const goalCards = (board: GoalBoard, seat: Seat): ReadonlyArray<CardId> =
       return across((s) => cards.has(s.slot.id));
     }
     case "constellationCount": {
-      const cards = new Set(groups.filter((g) => g.size >= goal.size).flatMap((g) => [...g]));
+      const nearest = groups.toSorted((a, b) => b.size - a.size).slice(0, goal.n);
+      const cards = new Set(nearest.flatMap((g) => [...g]));
       return across((s) => cards.has(s.slot.id));
     }
     case "constellationTag": {

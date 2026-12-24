@@ -5,7 +5,7 @@
   contents change, the box never does.
 -->
 <script lang="ts">
-  import { getCard, goalTextOn, type Seat } from "@asterism/game";
+  import { getCard, goalOf, goalTextOn, type Seat } from "@asterism/game";
   import { paintingOf } from "#lib/paintings.ts";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { terms } from "#lib/terms.svelte.ts";
@@ -18,6 +18,7 @@
     width,
     height,
     compact = false,
+    short = false,
     mirrored = false,
   }: {
     table: Table;
@@ -25,6 +26,8 @@
     width: number;
     height: number;
     compact?: boolean;
+    /** Little height: the goal in a few words, and the score without its chain. */
+    short?: boolean;
     /** Painting on the right, score on the left. */
     mirrored?: boolean;
   } = $props();
@@ -70,6 +73,13 @@
     Deck: "Cards left in the deck",
     Void: "The void: destroyed and discarded cards",
   } as const;
+  /** The other side won by what lies in this void: that count is what did it. */
+  let undone = $derived.by(() => {
+    const by = table.victory?.seat;
+    if (by === undefined || by === seat) return false;
+    const { greatWork, progress } = view.players[by];
+    return goalOf(greatWork).type === "opponentVoid" && progress.current >= progress.target;
+  });
   let counts = $derived([p.handCount, p.deckCount, p.void.length]);
   /** Your own hand is on the table: cards fly to it, not to its count here. */
   const zoneOf = (label: (typeof ZONES)[number]) =>
@@ -77,7 +87,7 @@
 </script>
 
 <div
-  class={["head", { compact, mirrored, active, won, mine, close: race.close }]}
+  class={["head", { compact, short, mirrored, crowned: table.victory?.seat === seat, active, won, mine, close: race.close }]}
   style:width="{width}px"
   style:height="{height}px"
   data-seat={seat}
@@ -108,7 +118,7 @@
       {#if !info.present}<span class="away">Away</span>{/if}
       <ul class="zones">
         {#each ZONES as label, i (label)}
-          <li title={TITLES[label]} data-zone={zoneOf(label)}>
+          <li title={TITLES[label]} class={{ cause: undone && label === "Void" }} data-zone={zoneOf(label)}>
             <svg viewBox="0 0 22 22" aria-hidden="true"><path d={ICONS[label].d} /><path d={ICONS[label].again} class="again" /></svg>
             {#key counts[i]}<b>{counts[i]}</b>{/key}
             <span class="sr">{label}</span>
@@ -116,15 +126,15 @@
         {/each}
       </ul>
     </div>
-    <p class="goal" {@attach compact ? null : fitted}><span>{compact ? goalPhrase(goalFor(view, seat), view.config) : text}</span></p>
-    <svg class="chain" width={mid} height={chainH} viewBox="0 0 {mid} {chainH}" aria-hidden="true">
+    <p class="goal" {@attach compact ? null : fitted}><span>{compact || short ? goalPhrase(goalFor(view, seat), view.config) : text}</span></p>
+    {#if !short}<svg class="chain" width={mid} height={chainH} viewBox="0 0 {mid} {chainH}" aria-hidden="true">
       {#each chain.links as d, i (i)}
         <path {d} class={["bond", { on: i + 1 < filled }]} pathLength="1" />
       {/each}
       {#each chain.pips as pip, i (i)}
         <path d={pip.d} class={["pip", { on: i < filled, next: race.close && i >= filled }]} style:transform-origin="{pip.x}px 50%" />
       {/each}
-    </svg>
+    </svg>{/if}
   </div>
 
   <div class="score" role="img" aria-label="{terms.greatWork} progress: {current} of {target}">
@@ -293,8 +303,9 @@
     opacity: 1;
     filter: drop-shadow(0 0 5px #ffd66b) drop-shadow(0 0 12px #ffb93bcc);
   }
+  /* It turns as the turn passes, then rests: a wheel that never stops is redrawn with its glow every frame. */
   .turn.on svg {
-    animation: wheel 9s linear infinite;
+    animation: wheel 1.6s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
   @keyframes wheel {
     to {
@@ -493,6 +504,24 @@
       color: #ffe9a8;
     }
   }
+  /* Won: the score, and the count that made it, beat a few times. */
+  .crowned .num,
+  .cause b {
+    animation: won 520ms ease-in-out 4 alternate;
+  }
+  .cause {
+    color: #ffc46b;
+  }
+  .cause b {
+    font-size: 20px;
+    color: #ffc46b;
+    text-shadow: 0 0 10px #ff9a2ecc;
+  }
+  @keyframes won {
+    to {
+      scale: 1.35;
+    }
+  }
   .score small {
     font-size: 21px;
     font-weight: 500;
@@ -554,7 +583,38 @@
   .compact .score small {
     font-size: 15px;
   }
+  .short {
+    gap: 8px;
+  }
+  .short .work {
+    width: 28px;
+    height: 40px;
+  }
+  .short .work img {
+    inset: 2px;
+    width: 24px;
+    height: 36px;
+  }
+  .short .name {
+    font-size: 21px;
+  }
+  .short .goal {
+    font-size: 15px;
+    line-height: 18px;
+    height: 18px;
+  }
+  .short .score {
+    width: 72px;
+  }
+  .short .num {
+    font-size: 36px;
+  }
+  .short .score small {
+    font-size: 18px;
+  }
   @media (prefers-reduced-motion: reduce) {
+    .crowned .num,
+    .cause b,
     .turn.on svg,
     .zones b,
     .pip.on,

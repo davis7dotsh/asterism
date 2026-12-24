@@ -12,11 +12,11 @@
 </script>
 
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { type CardId, getCard } from "@asterism/game";
   import CardFace from "@asterism/card-art/CardFace.svelte";
   import type { Cue, FlightReason } from "#lib/game/cues.ts";
-  import { type Place, cardEl, placeOf, placeOfAnchor } from "#lib/game/places.ts";
+  import { type Place, cardEl, placeOf, placeOfAnchor, heldEl } from "#lib/game/places.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { loadLook, ratioOf } from "#lib/look.ts";
@@ -195,7 +195,9 @@
     flights = flights.filter((f) => f.key !== key);
   };
 
-  const launch = (f: Flight) => (node: HTMLElement) => {
+  // Told once and flown once: nothing the table does on the way may start a trip again.
+  const launch = (f: Flight) => (node: HTMLElement) => untrack(() => send(f, node));
+  const send = (f: Flight, node: HTMLElement) => {
     const timing = { duration: f.cue.ms, delay: f.delay, fill: "both" as const };
     const body = node.animate(trip(f, f.to), timing);
     node.querySelector(".two")?.animate(turning(f), timing);
@@ -211,7 +213,10 @@
   const fly = (cue: FlightCue) => {
     // Measured before the board changes: this is where the card still is. One out of a deck or a
     // void was nowhere on the table.
-    const el = cue.from.at === "deck" || cue.from.at === "void" ? null : cardEl(cue.card);
+    const el =
+      cue.from.at === "deck" || cue.from.at === "void"
+        ? null
+        : ((cue.reason === "offer" ? heldEl(cue.card) : null) ?? cardEl(cue.card));
     const from =
       cue.from.at === "point" ? placeOfAnchor(cue.from, ratio) : el ? placeOf(el) : placeOfAnchor(cue.from, ratio);
     hide(el);
@@ -287,7 +292,8 @@
     wrecks = [...wrecks, { key: ++keys, cue, at, shards: breakUp(keys, at.w) }];
   };
 
-  const shatter = (w: Wreck) => (node: HTMLElement) => {
+  const shatter = (w: Wreck) => (node: HTMLElement) => untrack(() => scatter(w, node));
+  const scatter = (w: Wreck, node: HTMLElement) => {
     const ms = w.cue.ms;
     const pieces = [...node.querySelectorAll<HTMLElement>(".shard")];
     const moves = pieces.map((el, i) => {
@@ -371,7 +377,7 @@
           <span class="front">
             <CardFace
               card={getCard(f.cue.def)}
-              size={detail(f.w)}
+              size={f.cue.reason === "offer" && f.w > 150 ? "large" : detail(f.w)}
               {look}
               width={f.w}
               state={{ face: "up", reversed: f.cue.placement === "reversed", reversedView }}

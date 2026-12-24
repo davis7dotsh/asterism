@@ -1226,7 +1226,9 @@ const overlays = (
   // Ward and sigils stack up from the lower-left corner of the art window. On a card turned on
   // the table the arch is at the bottom, so they stack down from the flat top corner instead.
   const step = (br * 2 + (tiny ? 6 : 4)) * (turned ? -1 : 1);
-  let by = turned ? art.y + br + pad : art.y + art.h - br - pad;
+  // A small card wears its name on a plate over the foot of the art (see MatCard): the marks stand on it.
+  const foot = art.y + art.h - br - pad - (tiny ? H * 0.2 : 0);
+  let by = turned ? art.y + br + pad : foot;
   const bx = art.x + br + xPad;
   if (st.sigils && st.sigils > 0) {
     const label = String(st.sigils);
@@ -1255,7 +1257,7 @@ const overlays = (
     if (ring === "") over = sel + over;
   }
   // The right-hand corner: the gilt reversal mark, then the hourglass beyond it.
-  let ry = turned ? art.y + br + pad : art.y + art.h - br - pad;
+  let ry = turned ? art.y + br + pad : foot;
   const rx = art.x + art.w - br - xPad;
   if (reversed) {
     over += giltMark(rx, ry, br, tiny);

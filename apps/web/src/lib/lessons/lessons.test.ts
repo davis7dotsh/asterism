@@ -22,7 +22,7 @@ const WRONG: Record<string, ReadonlyArray<Move>> = {
   link: [play("saltline.root", 2, 2)],
   invoke: [trace("wick.ember", "saltline.root", "dawnbell.root")],
   turn: [play("threshold.root", 3, 2)],
-  resonate: [trace("wick.ember", "saltline.root", "survey-chain.veil", "cinder-vow.ember")],
+  resonate: [trace("wick.ember", "saltline.root", "survey-chain.veil", "nettle.root")],
   break: [trace("saltline.root", "shroud.veil"), pickTheirs("wick.ember")],
   offer: [offer("saltline.root", "cairn.root")],
   win: [trace("dawnbell.root", "cinder-vow.ember", "survey-chain.root")],

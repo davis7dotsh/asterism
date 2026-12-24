@@ -697,7 +697,8 @@
     font-size: var(--fs-lead);
     color: var(--ink-soft);
   }
-  @media (max-width: 820px) {
+  /* A narrow window, or a short one such as a phone on its side: one column that scrolls. */
+  @media (max-width: 820px), (max-height: 600px) {
     main {
       /* minmax: the card shelf's rows must never widen the page past the screen. */
       grid-template-columns: minmax(0, 1fr);
@@ -711,7 +712,8 @@
     }
     .shelf {
       flex: none;
-      height: 75vh;
+      /* Never less than a card and its heading. */
+      height: max(75vh, 420px);
       overflow-x: hidden;
       gap: var(--sp-5) var(--sp-4);
     }

@@ -93,7 +93,7 @@ export const cardOrder = (a: string, b: string) => {
 /** How each preset plays, in one plain sentence. The lobby follows it with the win condition. */
 export const PRESET_PLAYS: Readonly<Record<string, string>> = {
   orrery: "Link everything into one huge constellation, then ward it.",
-  choir: "Build lots of small constellations and flip their big cards face down.",
+  choir: "Build several separate constellations and flip their big cards face down.",
   moonwell: "Search out Moon cards and link them up, hiding some face down until you are ready.",
   unmaking: "Flip their cards face down, then destroy them and burn their hand.",
   vault: "Pile sigils onto a warded core of cards.",

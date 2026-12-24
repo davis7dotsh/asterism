@@ -267,11 +267,19 @@ const amountOf = (d: Draft, frame: Frame, amount: Amount, mat: Seat) => {
   ).length;
 };
 
-/** Whether `seat` has fewer cards on their own mat than the opponent has on theirs. */
-export const isBehind = (board: Board, seat: Seat) => {
-  const count = (mat: Seat) => board.mats[mat].filter((s) => s?.owner === mat).length;
-  return count(seat) < count(other(seat));
+/** How many more face-up cards the opponent has than `seat`. */
+const gapInLight = (board: Board, seat: Seat) => {
+  const lit = (mat: Seat) =>
+    board.mats[mat].filter((s) => s?.owner === mat && s.face === "up").length;
+  return lit(other(seat)) - lit(seat);
 };
+
+/** Whether the opponent has more face-up cards than `seat`. */
+export const isBehind = (board: Board, seat: Seat) => gapInLight(board, seat) > 0;
+
+/** "Flip this face down": what a card pays for acting. */
+export const hidesItself = (e: CardEffect) =>
+  e.op === "flip" && e.to === "down" && e.target.pick === "self";
 
 const conditionHolds = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect) => {
   const when = effect.when;
@@ -351,7 +359,6 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
       target.pick === "all" && target.scope === "constellation"
         ? new Set(mat === seat ? (groupOf(d, mat, frame.source)?.cards ?? []) : [])
         : null;
-    const line = target.pick === "all" ? target.scope : null;
     for (const [i, slot] of d.mats[mat].entries()) {
       if (!slot) continue;
       const theirs = slot.owner !== seat;
@@ -361,7 +368,7 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
         continue;
       if (scope && !scope.has(slot.id)) continue;
       const cell = indexCell(d.config, i);
-      if (line && !onLine(line, at, cell)) continue;
+      if (target.scope && !onLine(target.scope, at, cell)) continue;
       if (target.zone && !inZone(d.config, cell, target.zone)) continue;
       if (target.face && slot.face !== target.face) continue;
       if (target.lesser && getCard(slot.def).type !== "lesser") continue;
@@ -376,18 +383,28 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
   return out;
 };
 
+/** The card of this frame has acted, so what it pays for that, further down the queue, is due. */
+const owe = ({ d }: Ctx, frame: Frame) => {
+  if (!d.pending) return;
+  d.pending.queue = d.pending.queue.map((f) =>
+    f.source === frame.source && hidesItself(f.effect) ? { ...f, owed: true } : f,
+  );
+};
+
 /**
  * The `effect` event for a resolved step. It is inserted at `at` (the event count when the
  * step began), so it reads as the headline before the detail events it caused.
  */
 const emitEffect = (
-  { d, ev }: Ctx,
+  ctx: Ctx,
   seat: Seat,
   frame: Frame,
   targets: ReadonlyArray<CardId>,
   n: number,
   at: number,
-) =>
+) => {
+  const { d, ev } = ctx;
+  if (n > 0) owe(ctx, frame);
   ev.splice(at, 0, {
     type: "effect",
     seat,
@@ -398,8 +415,12 @@ const emitEffect = (
     targets,
     n,
   });
+};
 
-const emitSkip = ({ d, ev }: Ctx, seat: Seat, frame: Frame, reason: SkipReason) =>
+const emitSkip = (ctx: Ctx, seat: Seat, frame: Frame, reason: SkipReason) => {
+  const { d, ev } = ctx;
+  // A hit that only broke a ward still counts as acting.
+  if (reason === "warded") owe(ctx, frame);
   ev.push({
     type: "skipped",
     seat,
@@ -410,6 +431,7 @@ const emitSkip = ({ d, ev }: Ctx, seat: Seat, frame: Frame, reason: SkipReason) 
     reason,
     ...(reason === "condition" && frame.effect.when ? { when: frame.effect.when } : {}),
   });
+};
 
 const reveal = (ctx: Ctx, card: CardId, front: boolean) => {
   const { d } = ctx;
@@ -566,6 +588,7 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
   const source = findSlot(d, frame.source);
   if (!source || source.slot.face !== "up") return emitSkip(ctx, seat, frame, "gone");
   if (!conditionHolds(d, seat, frame, effect)) return emitSkip(ctx, seat, frame, "condition");
+  if (hidesItself(effect) && !frame.owed) return emitSkip(ctx, seat, frame, "idle");
   const { handLimit } = d.config;
   const full = handLimit > 0 && d.players[seat].hand.length >= handLimit;
   if (full && (effect.op === "draw" || effect.op === "search" || effect.op === "recover"))
@@ -646,6 +669,7 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
       const revealed: CardId[] = [];
       const hit = targets.filter((t) => applyToCard(ctx, seat, frame, t, revealed));
       for (const card of [...revealed].reverse()) reveal(ctx, card, true);
+      if (hit.length < targets.length) owe(ctx, frame);
       return emitEffect(ctx, seat, frame, hit, hit.length, at);
     }
   }
@@ -691,6 +715,33 @@ const closePrompt = (d: Draft) => {
   d.pending!.picked = null;
 };
 
+/**
+ * Whoever declines a move, swap, ward or sigil declines its repeats too: an echo or a resonance
+ * asking the same question again is noise. A repeat with nothing left but its own flip goes whole.
+ */
+const declineRepeats = (pending: DPending, frame: Frame) => {
+  const { kind } = frame.effect;
+  if (kind === "harm" || kind === "gain") return;
+  const echo = pending.queue.find((f) => f.echoes === frame.source)?.source;
+  const same = JSON.stringify(frame.effect);
+  // Each repeat is a run of frames whose first one carries the mark.
+  const runs = pending.queue.reduce<Frame[][]>((out, f) => {
+    const last = out[out.length - 1];
+    if (last && last[0]!.source === f.source && !f.echoes && !f.resonates) last.push(f);
+    else out.push([f]);
+    return out;
+  }, []);
+  pending.queue = runs.flatMap((run) => {
+    const { source, echoes, resonates } = run[0]!;
+    if ((!echoes && !resonates) || (source !== frame.source && source !== echo)) return run;
+    const kept = run.filter((f) => JSON.stringify(f.effect) !== same);
+    if (kept.every((f) => hidesItself(f.effect))) return [];
+    return kept.map((f, i) =>
+      i === 0 ? { ...f, ...(echoes ? { echoes } : {}), ...(resonates ? { resonates } : {}) } : f,
+    );
+  });
+};
+
 /** Answer the open prompt. `choice` null means skip. */
 const answer = (ctx: Ctx, by: Seat, action: Action) => {
   const { d, ev } = ctx;
@@ -722,6 +773,7 @@ const answer = (ctx: Ctx, by: Seat, action: Action) => {
   if (action.type === "skip" || action.type === "skipRest") {
     if (action.type === "skipRest") pending.skipRest = true;
     if (p.type === "chooseDeckCard" && !p.from) reshuffle(d, seat);
+    declineRepeats(pending, frame);
     closePrompt(d);
     return emitSkip(ctx, seat, frame, "declined");
   }
@@ -966,7 +1018,9 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
   });
   if (resonates(d.config, len)) {
     const echo = queue.filter((f) => f.index === len - 1 && f.effect.kind !== "harm");
-    queue.push(...echo.map((f, i) => (i === 0 ? { ...f, resonates: true } : f)));
+    // Nothing to hear if no clause of it held the first time.
+    if (echo.some((f) => !hidesItself(f.effect) && conditionHolds(d, seat, f, f.effect)))
+      queue.push(...echo.map((f, i) => (i === 0 ? { ...f, resonates: true } : f)));
   }
   d.pending = { seat, queue, current: null, picked: null, prompt: null };
   return null;
@@ -1002,9 +1056,7 @@ const offer = (ctx: Ctx, seat: Seat, cards: readonly [CardId, CardId]) => {
 export const canOffer = (state: GameState | Draft, seat: Seat) => {
   const p = state.players[seat];
   if (!state.config.offering || p.offered || p.hand.length < OFFERING_HAND) return false;
-  const lit = (mat: Seat) =>
-    state.mats[mat].filter((s) => s?.owner === mat && s.face === "up").length;
-  return lit(other(seat)) - lit(seat) >= OFFERING_GAP;
+  return gapInLight(state, seat) >= OFFERING_GAP;
 };
 
 /** Shuffle the opening hand back into the deck and draw as many cards. */
@@ -1149,7 +1201,7 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
     // Empty cells, and cells holding a card the opponent planted here (played over, it is destroyed).
     const free = mine.flatMap((s, i) => (s && s.owner === seat ? [] : [indexCell(config, i)]));
     const cells =
-      free.length === 0 && config.fullMat === "replace"
+      config.fullMat === "replace" && mine.every((s) => s !== null)
         ? mine.map((_, i) => indexCell(config, i))
         : free;
     for (const card of player.hand) {

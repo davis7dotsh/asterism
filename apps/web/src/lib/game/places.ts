@@ -25,6 +25,9 @@ export const cardEl = (card: CardId, where?: "mat" | "hand") =>
   (where !== "hand" ? first(`[data-card="${card}"]`) : null) ??
   (where !== "mat" ? first(`[data-hand="${card}"]`) : null);
 
+/** A hand card laid out larger over the table: the opening hand, the offering. */
+export const heldEl = (card: CardId) => first(`[data-held="${card}"]`);
+
 /** Size and turn of an element that may itself be tilted: the box round a tilted card is too big. */
 export const placeOf = (el: HTMLElement): Place => {
   const r = el.getBoundingClientRect();

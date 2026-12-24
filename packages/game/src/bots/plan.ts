@@ -1,6 +1,6 @@
 import { Result } from "effect";
 import { getCard } from "../cards.ts";
-import { applyAction, canOffer } from "../engine.ts";
+import { applyAction, canOffer, hidesItself } from "../engine.ts";
 import { cellIndex, indexCell, other, slideCells } from "../geometry.ts";
 import { randomInt } from "../rng.ts";
 import type { Action, CardId, GameState, PlayerView, Seat } from "../schema.ts";
@@ -313,10 +313,21 @@ const answer = (state: GameState, me: Seat, taste: Taste, priced: Table | null):
 
   const empty = (mat: Seat) => state.mats[mat].flatMap((s, i) => (s ? [] : [i]));
 
+  /** What a choice must beat: taking one may oblige the card to turn itself face down. */
+  const floor = (() => {
+    const rest = pending.queue.filter((f) => f.source === p.source);
+    const due = rest.some((f) => hidesItself(f.effect) && !f.owed);
+    const index = due ? state.mats[me].findIndex((s) => s?.id === p.source) : -1;
+    if (index < 0) return 0.01;
+    const cost = -gain(me, [[table.sides[me].up, index, 0]]);
+    // Two choices share the price.
+    return 0.01 + Math.max(0, Math.min(taste.mend, cost)) / rest.length;
+  })();
+
   if (p.type === "chooseCell") {
     const from = at(p.card)!.index;
     let best: Action = { type: "skip" };
-    let most = 0.01;
+    let most = floor;
     for (const cell of p.options) {
       const v = trade(p.mat, from, cellIndex(state.config, cell));
       if (v > most) {
@@ -394,7 +405,7 @@ const answer = (state: GameState, me: Seat, taste: Taste, priced: Table | null):
     }
   };
   let best: Action = { type: "skip" };
-  let most = 0.01;
+  let most = floor;
   for (const card of p.options) {
     const v = value(card);
     if (v > most) {

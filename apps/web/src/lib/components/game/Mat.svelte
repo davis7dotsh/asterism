@@ -49,6 +49,7 @@
     flipped,
     look,
     detail = "tiny",
+    scale = 1,
   }: {
     table: Table;
     mat: Seat;
@@ -57,6 +58,8 @@
     look: LookConfig;
     /** Card detail: `medium` draws names and text once cards are big enough to read. */
     detail?: "tiny" | "medium";
+    /** Window pixels to one of the mat's. */
+    scale?: number;
   } = $props();
 
   let view = $derived(table.shown!);
@@ -164,9 +167,15 @@
     });
   });
 
+  /**
+   * Whether a hovered card says what it fails to link to. Not while tracing, when the step numbers
+   * own the gaps, nor for a card about to be turned, nor while something else is going on.
+   */
+  let tells = $derived(
+    table.mode.t !== "invoke" && table.mode.t !== "flip" && !table.prompt && !table.animating && view.waitingOn === null && view.winner === null,
+  );
   let walls = $derived(
-    // While tracing, the step numbers own the gaps: no hover labels then. A card about to be turned is not told off.
-    wallsOf(board, mat, geo, table.mode.t === "invoke" || table.mode.t === "flip" ? null : table.hoverCard).map((w) => {
+    wallsOf(board, mat, geo, tells ? table.hoverCard : null).map((w) => {
       const r = Math.min(9, geo.w * 0.16);
       const v = w.port === "N" || w.port === "S";
       const { x, y } = w.at;
@@ -194,8 +203,7 @@
    * joined: still allowed, but said. A face-down blocker never links, so it is not one.
    */
   let lone = $derived.by(() => {
-    const m = table.mode;
-    if (!ghost || !mine || m.t !== "play" || m.placement === "down") return false;
+    if (!ghost || !mine || table.pendingPlay?.placement === "down") return false;
     const s = table.ghostSummary;
     return !!s && s.gained === 0 && s.size === 1 && view.mats[mat].some((x) => x?.face === "up");
   });
@@ -239,6 +247,8 @@
 
   /** A drag that traces a path: the card it began on, and whether it has changed the path yet. */
   let pull: { from: CardId; moved: boolean } | null = null;
+  /** Where the pointer last went down. */
+  let from = { x: 0, y: 0 };
   /** The click that ends such a drag is part of the drag, not a click on the card. */
   let swallow = false;
   /** The pointer in mat pixels while tracing, for the line that follows it. */
@@ -247,22 +257,22 @@
 
   const pullStart = (e: PointerEvent, slot: Slot) => {
     swallow = false;
+    from = { x: e.clientX, y: e.clientY };
+    // Touch holds the pointer on what it went down on: let it reach the other cards.
+    if (e.target instanceof Element && e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
     if (e.button !== 0 || !mine) return;
     const m = table.mode;
     if (!table.invokable.has(slot.id) && !(m.t === "invoke" && m.path.includes(slot.id))) return;
     pull = { from: slot.id, moved: false };
-    // Touch holds the pointer on the card it went down on: let it reach the others.
-    const el = e.currentTarget as HTMLElement;
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
   };
   const pullOver = (e: PointerEvent, slot: Slot) => {
     if (!pull) return;
     if (!(e.buttons & 1)) return (pull = null);
     if (slot.id === pull.from && !pull.moved) return;
+    touchEnd();
     if (!table.dragFrom(pull.from)) return (pull = null);
     if (table.dragTo(slot.id)) {
       pull.moved = true;
-      touchEnd();
     }
   };
   const pullEnd = (e: PointerEvent) => {
@@ -276,6 +286,8 @@
     if (m.t === "invoke" && m.path.length > 1 && on === m.path[m.path.length - 1]) table.confirm();
   };
   const track = (e: PointerEvent) => {
+    // A finger that travels is not holding a card to read it.
+    if (press && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8) touchEnd();
     const m = linesEl?.getScreenCTM();
     if (!mine || table.mode.t !== "invoke" || !m) return (pointer = null);
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
@@ -377,6 +389,7 @@
     return {
       spent: isSpent(slot),
       fresh: table.fresh.has(id),
+      crowned: glory === null && !!table.victory?.cards.includes(id),
       // The card a flip is being set up for is marked like a card on a path.
       onpath: (m.t === "invoke" && table.shownPath.includes(id)) || (m.t === "flip" && m.card === id),
       trying: m.t === "invoke" && table.hoverCard === id && !m.path.includes(id),
@@ -413,9 +426,16 @@
     const id = ++ids;
     // A card says one thing at a time in each place: its newest word takes over from the last.
     const said = (x: Moment) =>
-      m.t === "label" && x.t === "label" && x.below === m.below && x.at.x === m.at.x && x.at.y === m.at.y;
+      m.t === "label" && x.t === "label" && x.line === m.line && x.at.x === m.at.x && x.at.y === m.at.y;
     moments = [...moments.filter((x) => !said(x)), { ...m, id } as Moment];
     setTimeout(() => (moments = moments.filter((x) => x.id !== id)), m.wait + m.ms * 2 + 120);
+  };
+
+  /** Another card speaks now: what the others said goes, so no two words are up at once. */
+  const hushAll = (but: CardId) => {
+    const at = centerOf(but);
+    if (moments.some((m) => m.t === "label" && !m.cut))
+      moments = moments.map((m) => (m.t === "label" && (m.at.x !== at?.x || m.at.y !== at.y) ? { ...m, cut: true } : m));
   };
 
   /** Links that have just caught light: drawn out from the card that made them, after `wait` ms. */
@@ -648,13 +668,13 @@
       }
       case "impact": {
         if (cue.ms === 0) return;
+        hushAll(cue.source);
         const color = KIND_COLOR[cue.kind];
         const k = force(cue.index);
         const at = centerOf(cue.source);
-        const cell = where.get(cue.source);
-        if (at && cell) {
+        if (at) {
           show({ t: "flash", at, color, k, wait: 0, ms: 460 * pace });
-          show({ t: "label", at, below: cell.y === (flipped ? config.rows - 1 : 0), kind: cue.kind, color, text: cue.label, k: 0.92 + (k - 1) * 0.5, wait: 0, ms: 980 * pace });
+          show({ t: "label", at, line: 0, kind: cue.kind, color, text: cue.label, k: 0.92 + (k - 1) * 0.5, wait: 0, ms: 980 * pace });
           stir(
             cue.source,
             [
@@ -682,12 +702,12 @@
       case "fizzle": {
         if (cue.ms === 0) return;
         const at = centerOf(cue.source);
-        const cell = where.get(cue.source);
-        if (!at || !cell) return;
+        if (cue.label) hushAll(cue.source);
+        if (!at) return;
         // Nothing came of it: the card sinks a little, as if let down.
         stir(cue.source, [{ transform: "none" }, { transform: "translateY(3px) scale(0.98)", offset: 0.4 }, { transform: "none" }], 260 * pace);
         if (cue.label)
-          show({ t: "label", at, below: cell.y === (flipped ? config.rows - 1 : 0), kind: null, color: "#b9ad94", text: cue.label, k: 0.78, wait: 0, ms: 760 * pace });
+          show({ t: "label", at, line: 0, kind: null, color: "#b9ad94", text: cue.label, k: 0.78, wait: 0, ms: 760 * pace });
         return;
       }
       case "ward": {
@@ -695,21 +715,25 @@
         if (!at || cue.ms === 0) return;
         if (!cue.broke) return void faces[cue.card]?.shine(300, 300);
         show({ t: "wardbreak", at, wait: 0, ms: 560 * pace });
-        show({ t: "label", at, below: where.get(cue.card)?.y === (flipped ? config.rows - 1 : 0), kind: "guard", color: KIND_COLOR.guard, text: "Ward broke", k: 0.9, wait: 120 * pace, ms: 860 * pace });
+        show({ t: "label", at, line: 0, kind: "guard", color: KIND_COLOR.guard, text: "Ward broke", k: 0.9, wait: 120 * pace, ms: 860 * pace });
         stir(cue.card, [{ transform: "none" }, { transform: "scale(0.965)", offset: 0.2 }, { transform: "scale(1.03)", offset: 0.5 }, { transform: "none" }], 360 * pace);
         return;
       }
       case "resonance": {
         const at = centerOf(cue.card);
-        const cell = where.get(cue.card);
-        if (!at || !cell || cue.ms === 0) return;
+        if (cue.ms > 0) hushAll(cue.card);
+        if (!at || cue.ms === 0) return;
         const color = colorAt(groupOf.get(cue.card)) ?? STAR_COLORS[0];
-        const back = segsOf(cue.path).toReversed();
+        // An effect may have carried a card of the path away: nothing sounds where no link is.
+        const strings = cue.path.slice(1).flatMap((id, i) =>
+          links.some((l) => l.key === pairKey(cue.path[i]!, id)) ? segsOf([cue.path[i]!, id]) : [],
+        );
+        const back = strings.toReversed();
         if (!reduced && back.length)
           show({ t: "wave", segs: back.map((s, i) => ({ a: s.b, b: s.a, depth: i })), color, wait: 0, ms: cue.ms * 1.5, step: 55 * pace });
-        show({ t: "resonance", at, segs: segsOf(cue.path), color, wait: 0, ms: cue.ms * 1.5 });
-        // Said under the card: what it does again is said over it.
-        show({ t: "label", at, below: cell.y !== (flipped ? config.rows - 1 : 0), kind: null, color, text: "Resonance", k: 1.12, wait: 0, ms: 1100 * pace });
+        show({ t: "resonance", at, segs: strings, color, wait: 0, ms: cue.ms * 1.5 });
+        // Said a line lower: what it does again is said over it.
+        show({ t: "label", at, line: 1, kind: null, color, text: "Resonance", k: 1.12, wait: 0, ms: 1100 * pace });
         // The strings carry it back through every card they pass, last to first.
         cue.path.toReversed().forEach((id, i) => {
           faces[id]?.shine(i * 55, 380);
@@ -720,11 +744,11 @@
       }
       case "echo": {
         const [from, to] = [centerOf(cue.of), centerOf(cue.card)];
-        const cell = where.get(cue.card);
-        if (!from || !to || !cell || cue.ms === 0) return;
+        if (cue.ms > 0) hushAll(cue.card);
+        if (!from || !to || cue.ms === 0) return;
         const def = slots.find((s) => s.slot.id === cue.of)?.slot.def;
         show({ t: "echo", from, to, def: def ? getCard(def) : null, wait: 0, ms: Math.max(cue.ms, 260 * pace) });
-        show({ t: "label", at: to, below: cell.y !== (flipped ? config.rows - 1 : 0), kind: null, color: "#e6dcff", text: "Echo", k: 1, wait: 180 * pace, ms: 760 * pace });
+        show({ t: "label", at: to, line: 1, kind: null, color: "#e6dcff", text: "Echo", k: 1, wait: 180 * pace, ms: 760 * pace });
         return;
       }
       case "refuse":
@@ -734,7 +758,8 @@
       case "victory": {
         const held = cue.cards.filter((id) => where.has(id));
         const gap = Math.min(90 * pace, (cue.ms * 0.6) / Math.max(1, held.length));
-        glory = held.length || cue.seat !== null ? { order: new Map(held.map((id, i) => [id, i])), gap } : null;
+        // Won by what a void holds: no card did it, and the board stays as it was (see PlayerHead).
+        glory = cue.cards.length ? { order: new Map(held.map((id, i) => [id, i])), gap } : null;
         held.forEach((id, i) => faces[id]?.shine((i * gap) / (pace || 1), 420));
         // Once the last has caught, the whole figure answers together.
         const lit = new Set(held);
@@ -748,6 +773,12 @@
     }
   };
   onMount(() => table.cues.on(answer));
+  // Back at the board after the finale: it is there to be read again. The winning cards keep their ring.
+  let veiled = false;
+  $effect(() => {
+    if (veiled && !table.finale) untrack(() => (glory = null));
+    veiled = table.finale;
+  });
   // A new game on the same table starts dark.
   $effect(() => {
     if (view.winner === null) untrack(() => (glory = null));
@@ -775,9 +806,24 @@
     over: mat,
     slot: { spent: isSpent(slot), ward: slot.ward, sigils: slot.sigils, mine },
   });
+  let finger = false;
+  /** Held down long enough to read it, as the timer or the browser says: the click that ends it is part of that. */
+  const holdDown = (slot: Slot) => {
+    touchEnd();
+    pull = null;
+    swallow = true;
+    table.pin(inspectOf(slot), true);
+  };
   const touchStart = (e: PointerEvent, slot: Slot) => {
-    if (e.pointerType !== "touch") return;
-    press = setTimeout(() => table.pin(inspectOf(slot)), 450);
+    finger = e.pointerType === "touch";
+    if (finger) press = setTimeout(() => holdDown(slot), 520);
+  };
+  const click = (slot: Slot, cell: Cell) => {
+    if (swallow) return (swallow = false);
+    // A finger has no hover: a card with nothing to do now is tapped to be read.
+    const idle = table.mode.t === "idle" && !table.prompt && !table.animating;
+    if (finger && idle && !(mine && (table.invokable.has(slot.id) || table.flippable.has(slot.id)))) return table.pin(inspectOf(slot));
+    table.clickCard(slot.id, { mat, cell });
   };
   const touchEnd = () => {
     if (press) clearTimeout(press);
@@ -935,7 +981,7 @@
     >
   {/each}
 
-  <MatFx {moments} layer="under" {geo} {look} {detail} {reduced} />
+  <MatFx {moments} layer="under" {geo} {flipped} {look} {detail} {reduced} />
 
   {#each slots as { slot, cell } (slot.id)}
     {@const b = cellBox(geo, cell)}
@@ -955,7 +1001,7 @@
       aria-label={labelOf(slot)}
       {@attach hold(slot.id)}
       out:leave={slot.id}
-      onclick={() => (swallow ? (swallow = false) : table.clickCard(slot.id, { mat, cell }))}
+      onclick={() => click(slot, cell)}
       onpointerenter={(e) => {
         table.hover = { mat, cell };
         table.hoverCard = slot.id;
@@ -978,11 +1024,12 @@
       onpointerup={touchEnd}
       oncontextmenu={(e) => {
         e.preventDefault();
-        table.pin(inspectOf(slot));
+        if (finger) holdDown(slot);
+        else table.pin(inspectOf(slot));
       }}
     >
       <span class="body">
-        <MatCard bind:this={faces[slot.id]} {slot} {geo} {look} {detail} {turned} spent={isSpent(slot)} />
+        <MatCard bind:this={faces[slot.id]} {slot} {geo} {look} {detail} {turned} plate={geo.w * scale >= 55} spent={isSpent(slot)} />
       </span>
       {#if step}
         <span class={["step", { pending: step.pending, done: step.done, ahead: step.ahead }]}>{step.n}</span>
@@ -1007,7 +1054,7 @@
 
   {#if ghostCell && ghost}
     {@const b = cellBox(geo, ghostCell)}
-    {@const m = table.mode}
+    {@const lies = table.pendingPlay?.placement}
     <div class={["ghost", { lone }]} style:transform="translate({b.x}px, {b.y}px)">
       <span class="body">
         <CardFace
@@ -1016,8 +1063,8 @@
           {look}
           width={geo.w}
           state={{
-            face: m.t === "play" && m.placement === "down" ? "down" : "up",
-            reversed: m.t === "play" && m.placement === "reversed",
+            face: lies === "down" ? "down" : "up",
+            reversed: lies === "reversed",
             reversedView: turned,
           }}
         />
@@ -1040,7 +1087,7 @@
     >{g.power}</span>
   {/each}
 
-  <MatFx {moments} layer="over" {geo} {look} {detail} {reduced} />
+  <MatFx {moments} layer="over" {geo} {flipped} {look} {detail} {reduced} />
 
   {#if focusAt}
     {#key charge}
@@ -1563,6 +1610,7 @@
     border: 0;
     background: none;
     cursor: default;
+    touch-action: none;
     border-radius: 6px;
     /* It lies on the cloth, and the light of its constellation falls round it. */
     box-shadow:
@@ -1641,7 +1689,6 @@
   }
   .card.ready {
     cursor: pointer;
-    touch-action: none;
   }
   .card.ready:hover .body {
     translate: 0 -3px;
@@ -1745,6 +1792,10 @@
     50% {
       opacity: 0.62;
     }
+  }
+  .card.crowned .body::before {
+    background-image: var(--r-lift);
+    opacity: 1;
   }
   .card.glory {
     z-index: 4;
@@ -1960,7 +2011,12 @@
   .still :is(.body, .focus) {
     transition: none;
   }
-  .still :is(.body::before, .cell.invite::after, .focus, .focus svg, .trail, .glow, .march, .tether .ink, .step) {
+  /* Not inside :is(): it takes no pseudo-elements. */
+  .still .card .body::before,
+  .still .cell.invite::after {
+    animation: none;
+  }
+  .still :is(.focus, .focus svg, .trail, .glow, .march, .tether .ink, .step) {
     animation: none;
   }
   .still .cell.invite::after {

@@ -111,10 +111,9 @@ play("random", 60, randomBot, [
   "recovered",
   "marked",
   "warded",
-  "wardBroken",
   "offered",
   "mulliganed",
   "resonated",
   "echoed",
 ]);
-play("heuristic", 12, heuristicBot, ["invoked", "resonated", "rotated"]);
+play("heuristic", 12, heuristicBot, ["invoked", "resonated", "rotated", "wardBroken"]);

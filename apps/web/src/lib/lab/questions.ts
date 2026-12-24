@@ -256,7 +256,7 @@ export const QUESTIONS: ReadonlyArray<Question> = [
       {
         id: "hex",
         label: "You may also play a card face down onto their mat",
-        note: "It blocks their sight lines but stays yours: they cannot flip it, and destroyed it goes to your void.",
+        note: "It blocks their links but stays yours: they cannot flip it, and destroyed it goes to your void.",
         rules: { hexPlay: true },
       },
     ],

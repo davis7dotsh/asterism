@@ -17,6 +17,7 @@
     table,
     look,
     ratio,
+    width,
     height,
     compact = false,
     ondone,
@@ -24,6 +25,7 @@
     table: Table;
     look: LookConfig;
     ratio: number;
+    width: number;
     /** Of the whole table, in its own pixels: the painting is as large as leaves room for the words. */
     height: number;
     compact?: boolean;
@@ -37,6 +39,10 @@
   let title = $derived(
     winner === "draw" || winner === null ? "Drawn" : winner === seat ? "You win" : `${table.seatName(winner)} wins`,
   );
+  /** Little height, as on a phone on its side: the words stand beside the painting. */
+  let low = $derived(!compact && height < 560);
+  /** One line, however long the name. */
+  let titleSize = $derived(Math.min(compact || low ? 54 : 78, (width * (low ? 0.5 : 0.92)) / (title.length * 0.47)));
   let work = $derived(winner === "draw" || winner === null ? null : getCard(view.players[winner].greatWork));
   /** The game turn as a player counts it: their own. */
   let round = $derived(Math.ceil(view.turn / 2));
@@ -56,7 +62,7 @@
       chain: pipChain(view.players[s].progress.target, 230, 16, s + 5),
     })),
   );
-  let cardW = $derived(Math.min(236, (height * (compact ? 0.36 : 0.43)) / ratio));
+  let cardW = $derived(Math.min(236, (height * (low ? 0.62 : compact ? 0.36 : 0.43)) / ratio));
 
   /** Gold flecks let go from the wheel: where each starts, where it drifts, when. */
   const SPARKS = (() => {
@@ -139,7 +145,7 @@
 </script>
 
 <div
-  class={["finale", tone, { compact }]}
+  class={["finale", tone, { compact, low }]}
   role="dialog"
   aria-label={title}
   aria-modal="true"
@@ -187,7 +193,7 @@
     </div>
 
     <div class="words">
-      <div class="title">{title}</div>
+      <div class="title" style:font-size="{titleSize}px">{title}</div>
       <p class="how">{how}</p>
       <div class="sides">
         {#each sides as s (s.seat)}
@@ -378,7 +384,7 @@
   }
   .title {
     font-family: var(--font-serif);
-    font-size: 78px;
+    white-space: nowrap;
     font-weight: 600;
     line-height: 0.95;
     padding-bottom: 0.06em;
@@ -459,11 +465,19 @@
     justify-content: center;
     gap: 12px;
   }
+  .low .stage {
+    flex-direction: row;
+    gap: 110px;
+  }
+  .low .words::before {
+    inset: -30px -40px;
+  }
+  .low .sides {
+    gap: 34px;
+    margin: 14px 0 16px;
+  }
   .compact .stage {
     gap: 34px;
-  }
-  .compact .title {
-    font-size: 54px;
   }
   .compact .how {
     font-size: 16px;

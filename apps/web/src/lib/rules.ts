@@ -1,4 +1,4 @@
-import { DEFAULT_RULES, MAT_PRESETS, type RulesConfig } from "@asterism/game";
+import { DEFAULT_RULES, MAT_PRESETS, OFFERING_GAP, type RulesConfig } from "@asterism/game";
 
 /** Sections of the rules dialog, in order. The mat size sits in the first. */
 export const RULE_GROUPS = ["The mat", "Invoking", "Your turn"] as const;
@@ -55,7 +55,7 @@ export const RULE_CHOICES = [
     group: "Your turn",
     label: "Offering two hand cards for a play",
     options: [
-      { value: true, label: "When you are behind" },
+      { value: true, label: `They have ${OFFERING_GAP}+ more face up` },
       { value: false, label: "Not allowed" },
     ],
   } satisfies Choice<"offering">,

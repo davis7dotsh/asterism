@@ -1,12 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   type GameState,
+  CARD_LIST,
   OFFERING_GAP,
   actingSeat,
   constellations,
   goalOf,
   goalProgress,
   legalActions,
+  previewInvoke,
 } from "../src/index.ts";
 import { errorOf, newGame, run, setup } from "./helpers.ts";
 
@@ -127,11 +129,10 @@ describe("effects", () => {
   });
 
   test("extra play (2nd+ on the path), then the card flips itself face down", () => {
-    // threshold.root (S, power 1) above threshold.ember (N): power 1, reach 2.
     const { state, ids } = setup({
       0: [
-        { x: 0, y: 0, def: "threshold.root" },
-        { x: 0, y: 2, def: "threshold.ember" },
+        { x: 0, y: 0, def: "test.key" },
+        { x: 0, y: 2, def: "test.key" },
       ],
     });
     const s = run(state, 0, { type: "invoke", path: [ids[0]!, ids[1]!] }).state;
@@ -139,6 +140,28 @@ describe("effects", () => {
     expect(s.players[0].plays).toBe(2);
     expect(slotOf(s, 0, ids[0]!)?.face).toBe("up");
     expect(slotOf(s, 0, ids[1]!)?.face).toBe("down");
+  });
+
+  test("a card turns itself face down only if it acted: not when skipped, but also into a ward", () => {
+    const board = (foes: ReadonlyArray<{ ward?: boolean }>) =>
+      setup({
+        0: ["wick.ember", "test.hush", "lodestone.tide"].map((def, x) => ({ x, y: 0, def })),
+        1: foes.map((f, x) => ({ x, y: 0, def: "wick.ember", ...f })),
+      });
+    const walk = (b: ReturnType<typeof board>, n: number, ...rest: Parameters<typeof run>[2][]) =>
+      run(b.state, 0, { type: "invoke", path: b.ids.slice(0, n) }, ...rest);
+    const faces = (b: ReturnType<typeof board>, s: GameState) =>
+      b.ids.slice(1, 3).map((id) => slotOf(s, 0, id)?.face);
+    const plain = board([{}, {}]);
+    expect(faces(plain, walk(plain, 2, { type: "skip" }).state)).toEqual(["up", "up"]);
+    const nobody = board([]);
+    expect(faces(nobody, walk(nobody, 2).state)).toEqual(["up", "up"]);
+    const warded = board([{ ward: true }]);
+    const hit = { type: "pickCard", card: warded.ids[3]! } as const;
+    expect(faces(warded, walk(warded, 2, hit).state)).toEqual(["down", "up"]);
+    // The echo pays for itself, and only for what it did.
+    const first = { type: "pickCard", card: plain.ids[3]! } as const;
+    expect(faces(plain, walk(plain, 3, first, { type: "skip" }).state)).toEqual(["down", "up"]);
   });
 
   test("echo does what the card before it does, and nothing first on a path or after an echo", () => {
@@ -173,10 +196,15 @@ describe("effects", () => {
         { deck: Array.from({ length: 12 }, () => "nettle.root") },
       );
     const gain = row("mirrorglass.tide");
-    // Three wicks draw 1, 1 and 3; the swap asks twice.
-    const g = run(gain.state, 0, { type: "invoke", path: gain.ids.slice(0, 4) }, { type: "skip" });
+    // Three wicks draw 1, 1 and 3; the swap asks twice, unless it was declined the first time.
+    const walk = { type: "invoke", path: gain.ids.slice(0, 4) } as const;
+    const pick = (i: number) => ({ type: "pickCard", card: gain.ids[i]! }) as const;
+    const g = run(gain.state, 0, walk, pick(0), pick(1));
     expect(g.events.filter((e) => e.type === "resonated")).toHaveLength(1);
     expect(g.state.pending?.prompt).not.toBeNull();
+    const no = run(gain.state, 0, walk, { type: "skip" });
+    expect(no.events.filter((e) => e.type === "resonated")).toHaveLength(0);
+    expect(no.state.pending).toBeNull();
     const harm = row("sickle.ember");
     const h = run(
       harm.state,
@@ -186,6 +214,44 @@ describe("effects", () => {
     );
     expect(h.state.pending).toBeNull();
     expect(h.state.players[1].void).toHaveLength(1);
+  });
+
+  test("the preview says a last card resolves twice exactly when it does", () => {
+    for (const def of CARD_LIST.filter((c) => c.ports.includes("W"))) {
+      const { state, ids } = setup(
+        {
+          0: [
+            ...["wick.ember", "wick.ember", "wick.ember", def.id].map((id, x) => ({
+              x,
+              y: 0,
+              def: id,
+            })),
+            { x: 0, y: 2, def: "nettle.root", face: "down" as const },
+          ],
+          1: [
+            ...[0, 1, 3].map((x) => ({ x, y: 0, def: "wick.ember" })),
+            { x: 2, y: 2, def: "nettle.root", face: "down" as const },
+          ],
+        },
+        { rules: { handLimit: 0 }, deck: Array.from({ length: 24 }, () => "chalk-sigil.tide") },
+      );
+      const path = ids.slice(0, 4);
+      const full: GameState = {
+        ...state,
+        cards: { ...state.cards, v1: { def: "nettle.root", owner: 0 } },
+        players: [{ ...state.players[0], void: ["v1"] }, state.players[1]],
+      };
+      let { state: s, events } = run(full, 0, { type: "invoke", path });
+      const seen = [...events];
+      while (s.pending?.prompt) {
+        ({ state: s, events } = run(s, 0, legalActions(s, 0)[0]!));
+        seen.push(...events);
+      }
+      expect(
+        seen.some((e) => e.type === "resonated"),
+        def.id,
+      ).toBe(previewInvoke(full, 0, path)[3]!.twice);
+    }
   });
 
   test("a card taken back from the void, and a destroyed card's last draw", () => {
@@ -213,7 +279,7 @@ describe("effects", () => {
 
     const vow = setup({
       0: [
-        { x: 0, y: 0, def: "threshold.root" },
+        { x: 0, y: 0, def: "test.key" },
         { x: 0, y: 1, def: "wildfire.ember" },
         { x: 0, y: 2, def: "ashfall.ember", reversed: true },
       ],
@@ -237,11 +303,14 @@ describe("effects", () => {
     expect(burned.players[1].hand).toEqual(["z1", "z2"]);
   });
 
-  test("behind: only while the opponent has more cards on their mat", () => {
+  test("behind: only while the opponent has more face-up cards", () => {
     const board = (foes: number) =>
       setup({
         0: [{ x: 0, y: 0, def: "empty-chair.veil" }],
-        1: Array.from({ length: foes }, (_, x) => ({ x, y: 0, def: "wick.ember" })),
+        1: [
+          ...Array.from({ length: foes }, (_, x) => ({ x, y: 0, def: "wick.ember" })),
+          { x: 0, y: 1, def: "wick.ember", face: "down" as const },
+        ],
       });
     const plays = (foes: number) => {
       const b = board(foes);
@@ -546,20 +615,17 @@ describe("effects", () => {
       1: [{ x: 0, y: 0, def: "wick.ember" }],
     });
     const [a, h, t, foe] = col.ids;
-    const s2 = run(col.state, 0, { type: "invoke", path: [t!, h!, a!] }).state;
-    // Hedge charm prompts first (ward), skip it.
-    const s3 = run(s2, 0, { type: "skip" }).state;
+    const s3 = run(col.state, 0, { type: "invoke", path: [t!, h!, a!] }).state;
     expect(s3.pending?.prompt?.type).toBe("chooseCard");
     const s4 = run(s3, 0, { type: "pickCard", card: foe! }).state;
     expect(s4.players[1].void).toEqual([foe]);
   });
 
   test("a card removed mid-resolution does not resolve", () => {
-    // Mirror saint reversed swaps own cards; that doesn't remove. Use moved/flipped: shroud tide on own? Use state edit instead.
     const { state, ids } = setup({
       0: [
         { x: 0, y: 0, def: "wick.ember" },
-        { x: 1, y: 0, def: "hedge-charm.tide" },
+        { x: 1, y: 0, def: "test.guard" },
       ],
     });
     const s1 = run(state, 0, { type: "invoke", path: [ids[1]!, ids[0]!] }).state;
@@ -769,8 +835,8 @@ describe("span", () => {
       players: [{ ...state.players[0], greatWork: "unbroken-horizon" }, state.players[1]],
     };
     // Two far-apart cards in one row span 2 columns, however wide the gap between them.
-    // The small mat has 5 columns, so 5 are enough.
-    expect(goalProgress(horizon, 0)).toEqual({ current: 2, target: 5 });
+    // The small mat has 5 columns, so 5 are enough; the 10 cards count beside them.
+    expect(goalProgress(horizon, 0)).toEqual({ current: 4, target: 15 });
   });
 });
 
@@ -780,7 +846,7 @@ describe("8×4 primitives", () => {
   test("row and column scope: your row on your mat, the same column index on theirs", () => {
     const { state, ids } = setup({
       0: [
-        { x: 0, y: 1, def: "saltline.root" },
+        { x: 0, y: 1, def: "test.salt" },
         { x: 3, y: 1, def: "wick.ember" },
         { x: 3, y: 0, def: "wick.ember" },
       ],

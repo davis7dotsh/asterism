@@ -1,7 +1,7 @@
 <!--
   The path being traced, in resolution order: each card and what it will do, with its
-  conditions spelled out in place ("2nd+ on the path", met or not and why). Steps the
-  hovered card would add are drawn dashed until clicked.
+  what will not happen on one struck line with the condition it fails. Steps the hovered card
+  would add are drawn dashed until clicked.
 -->
 <script lang="ts">
   import { type CardEffect, type Slot, getCard } from "@asterism/game";
@@ -16,6 +16,12 @@
   let built = $derived(table.mode.t === "invoke" ? table.mode.path.length : 0);
   let path = $derived(table.shownPath);
   let endOnly = $derived(view.config.resolution === "end");
+  /** Long enough to resonate, but its last card will have turned itself face down. */
+  let mute = $derived.by(() => {
+    const last = table.preview.at(-1);
+    const long = view.config.resonance > 0 && path.length >= view.config.resonance;
+    return long && !!last && !last.twice && last.effects.some((e) => e.active && e.op === "flip" && e.text.startsWith("Flip this card"));
+  });
   let previews = $derived(new Map(table.preview.map((c) => [c.card, c])));
 
   const ORD = ["", "1st", "2nd", "3rd"];
@@ -35,7 +41,7 @@
   };
 
   const condLabel = (w: NonNullable<CardEffect["when"]>) =>
-    w.if === "behind" ? "Behind" : w.if === "pathPosition" ? `${ord(w.n)}+ on the path` : w.if === "leap" ? `Leap ${w.n}+` : `Ends a path of ${w.n}+`;
+    w.if === "behind" ? "Behind" : w.if === "pathPosition" ? `${ord(w.n)}+` : w.if === "leap" ? `Leap ${w.n}+` : `Ends ${w.n}+`;
 
   /** Why a condition fails on this path, in a few words. */
   const why = (w: NonNullable<CardEffect["when"]>, index: number, len: number) =>
@@ -51,16 +57,27 @@
           ? "it is not the end"
           : `the path is ${len}`;
 
+  /** What keeps an effect from happening: its condition, or that there is no room for what it brings. */
+  const bar = (e: (typeof table.preview)[number]["effects"][number], index: number) => {
+    const w = e.when;
+    const met =
+      !w || (w.if === "pathPosition" ? index + 1 >= w.n : w.if === "endsPath" && index === path.length - 1 && path.length >= w.n);
+    if (w && !met) return { label: condLabel(w), title: `${why(w, index, path.length)}. ${define(termOf(w), view.config)}` };
+    if (e.op === "draw" || e.op === "search" || e.op === "recover") return { label: "Hand full", title: "" };
+    return e.op === "mark" ? { label: "Full", title: "" } : null;
+  };
+
   const termOf = (w: NonNullable<CardEffect["when"]>) =>
     w.if === "pathPosition" ? "2nd+ on the path" : w.if === "leap" ? "Leap N+" : "Ends a path of N+";
 </script>
 
 {#snippet lines(c: (typeof table.preview)[number], index: number)}
   {#each c.effects as e, i (i)}
+    {@const b = e.active ? null : bar(e, index)}
     <span class={["fx", { off: !e.active }]} style:--k={KIND_COLOR[e.kind]}>
       <i></i>
       <span>
-        {#if e.when}<abbr class={["cond", { met: e.active }]} title={define(termOf(e.when), view.config)}>{condLabel(e.when)}{e.active ? "" : `, but ${why(e.when, index, path.length)}`}:</abbr>{/if}
+        {#if b}<abbr class="cond" title={b.title || null}>{b.label}:</abbr>{/if}
         <span class="txt">{e.text}</span>
       </span>
     </span>
@@ -93,6 +110,8 @@
           {@render lines({ ...c, effects: c.effects.filter((e) => e.active && e.kind !== "harm") }, index)}
         </span>
       </li>
+    {:else if mute && index === path.length - 1}
+      <li class="mute">Turns face down, so it does not repeat</li>
     {/if}
   {/each}
 </ol>
@@ -111,7 +130,7 @@
   li {
     position: relative;
     display: grid;
-    grid-template-columns: 22px 1fr;
+    grid-template-columns: 22px minmax(0, 1fr);
     column-gap: 6px;
     padding: 2px 0 2px 0;
     border-left: 2px solid transparent;
@@ -166,6 +185,9 @@
     flex-direction: column;
     gap: 2px;
   }
+  .effects {
+    min-width: 0;
+  }
   .fx {
     display: flex;
     align-items: baseline;
@@ -182,6 +204,17 @@
     translate: 0 -1px;
   }
   .fx.off {
+    color: #a3977f;
+  }
+  .fx.off > span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  li.mute {
+    display: block;
+    padding-left: 30px;
     color: #a3977f;
   }
   .fx.off .txt {

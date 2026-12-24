@@ -645,15 +645,29 @@ export const beatsOf = (events: ReadonlyArray<GameEvent>, scene: Scene): Readonl
           ],
         });
         break;
-      case "echoed":
-        if (path) walk(path.indexOf(head.card));
+      case "echoed": {
+        const index = path ? path.indexOf(head.card) : -1;
+        const steps = path !== null && index > at;
+        if (steps) walk(index);
+        const of = path?.length ?? 0;
         beats.push({
           ms: MS.echo,
           events: told,
           focus: head.card,
-          moments: [{ at: 0, cues: [{ t: "echo", card: head.card, of: head.of, ms: MS.echo }] }],
+          moments: [
+            {
+              at: 0,
+              cues: [
+                ...(steps
+                  ? [{ t: "step", card: head.card, index, of, ms: MS.arrive } as const]
+                  : []),
+                { t: "echo", card: head.card, of: head.of, ms: MS.echo },
+              ],
+            },
+          ],
         });
         break;
+      }
       case "effect":
       case "skipped": {
         const index = path ? path.indexOf(head.source) : -1;
@@ -675,7 +689,12 @@ export const beatsOf = (events: ReadonlyArray<GameEvent>, scene: Scene): Readonl
         // You turned the choice down: nothing to show for it.
         const declined = head.type === "skipped" && head.reason === "declined";
         // It resolved, but there was nothing to give: "Draw 0" is no news to float over a card.
-        const empty = head.type === "effect" && n === 0 ? EMPTY[head.op] : undefined;
+        const empty =
+          head.type === "skipped" && head.reason === "handFull"
+            ? "Hand full"
+            : head.type === "effect" && n === 0
+              ? EMPTY[head.op]
+              : undefined;
         const didNothing = head.type === "skipped" || empty !== undefined;
         const label = empty ?? null;
         const lit: Moment =

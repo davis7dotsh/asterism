@@ -1,5 +1,5 @@
 import { CARD_LIST, UNKNOWN_CARD } from "../cards.ts";
-import { effectsOfDef } from "../engine.ts";
+import { effectsOfDef, hidesItself } from "../engine.ts";
 import { goalOf } from "../goals.ts";
 import { other } from "../geometry.ts";
 import type { CardEffect, Condition, GameState, Goal, Port, Seat } from "../schema.ts";
@@ -243,10 +243,10 @@ export const refresh = (table: Table, seat: Seat) => {
   let count = 0;
   let foes = 0;
   for (let i = 0; i < mine.def.length; i++) {
-    if (mine.def[i]! >= 0 && mine.mine[i]) count++;
+    if (mine.def[i]! >= 0 && mine.mine[i] && mine.up[i]) count++;
     const d = theirs.def[i]!;
     if (d < 0) continue;
-    if (theirs.mine[i]) foes++;
+    if (theirs.mine[i] && theirs.up[i]) foes++;
     if (theirs.up[i]) bonus += POWER_ENEMY[d]!;
   }
   seen.bonus = bonus;
@@ -341,7 +341,8 @@ export const priceHarm = (table: Table) => {
     let down = 0;
     for (let i = 0; i < own.def.length; i++)
       if (own.def[i]! > 0 && !own.up[i] && own.mine[i] && LESSER[own.def[i]!]) down++;
-    w.raise = down > 0 ? 0.7 * w.play : 0;
+    // A little over what the raiser pays by going down itself.
+    w.raise = down > 0 ? 0.9 * w.play : 0;
   }
   stamp(table);
 };
@@ -370,13 +371,20 @@ const hides = new Uint8Array(MAX);
 const WIDE = DEFS.map((d) =>
   [d.effects, d.reversed ?? []].some((list) =>
     list.some(
-      (e) => "target" in e && e.target.pick === "all" && e.target.scope !== "constellation",
+      (e) =>
+        "target" in e &&
+        e.target.pick !== "self" &&
+        (e.target.scope ?? "constellation") !== "constellation",
     ),
   ),
 );
 const echoes = new Uint8Array(MAX);
 const onPath = new Uint8Array(MAX);
 const trail = new Int16Array(MAX);
+/** The Choir of Lamps: how many constellations of each size are still too small. */
+const bySize = new Uint8Array(16);
+/** What a card in one of those counts for, against a card in a finished one. */
+const SEED = 0.75;
 
 /** The state of one path search. Module level, so the walk allocates nothing. */
 const hunt = { best: 0, longest: 0, nodes: 0, budget: 0, reach: 0, resonance: 0, cols: 0 };
@@ -412,7 +420,13 @@ const walk = (cell: number, index: number, sum: number, from: number) => {
   }
   const total = sum + soft + hard;
   let value = total + softEnd + hardEnd;
-  if (hunt.resonance > 0 && index + 1 >= hunt.resonance && !hides[cell]) value += soft + softEnd;
+  if (
+    hunt.resonance > 0 &&
+    index + 1 >= hunt.resonance &&
+    !hides[cell] &&
+    !(echoes[cell] && from >= 0 && hides[from])
+  )
+    value += soft + softEnd;
   if (value > hunt.best) hunt.best = value;
   if (index + 1 > hunt.longest) hunt.longest = index + 1;
   if (found) found(value, index + 1);
@@ -468,7 +482,8 @@ const price = (
       return e.side === "enemy" ? 0.7 * w.flip : w.shape;
     default: {
       const t = e.target;
-      const cards = t.pick === "all" ? inReach(e, cell, side, seen, size) : 1;
+      const reached = inReach(e, cell, side, seen, size);
+      const cards = t.pick === "one" ? Math.min(1, reached) : reached;
       if (cards === 0) return 0;
       if (t.pick === "self") {
         if (e.op === "flip") return -0.75 * w.play;
@@ -510,7 +525,7 @@ const tagged = (side: Side, id: number, tag: string) => {
 
 /** How many cards an "each" effect would touch from `cell`, at most three. */
 const inReach = (e: CardEffect, cell: number, side: Side, seen: Seen, size: number) => {
-  if (!("target" in e) || e.target.pick !== "all") return 1;
+  if (!("target" in e) || e.target.pick === "self" || !e.target.scope) return 1;
   const t = e.target;
   const { cols } = seen;
   const x = cell % cols;
@@ -559,7 +574,14 @@ const weigh = (
   leapGain[cell] = 0;
   hides[cell] = 0;
   echoes[cell] = 0;
-  for (const e of EFFECTS[side.def[cell]!]![side.rev[cell] ? 1 : 0]) {
+  const list = EFFECTS[side.def[cell]!]![side.rev[cell] ? 1 : 0];
+  if (list.some(hidesItself)) {
+    // A card that turns itself down for less than that costs is better left alone.
+    let net = 0;
+    for (const e of list) net += price(e, cell, side, seen, size, columns, rows);
+    if (net <= 0) return;
+  }
+  for (const e of list) {
     if (e.op === "echo") {
       echoes[cell] = 1;
       continue;
@@ -569,7 +591,7 @@ const weigh = (
       continue;
     }
     const v = price(e, cell, side, seen, size, columns, rows);
-    if (e.op === "flip" && e.target.pick === "self") hides[cell] = 1;
+    if (hidesItself(e)) hides[cell] = 1;
     if (v === 0) continue;
     const when: Condition | undefined = e.when;
     const into = e.kind === "harm" ? harsh : mild;
@@ -721,13 +743,13 @@ export const measure = (side: Side, seen: Seen) => {
   let largest = 0;
   let second = 0;
   let sets = 0;
-  let loose = 0;
   let current = 0;
   let near = 0;
   let columnsHeld = 0;
   let tagAll = 0;
   let cornersAll = 0;
   let left = 99;
+  bySize.fill(0);
   const corner = (i: number) =>
     i === 0 || i === cols - 1 || i === cells - cols || i === cells - 1 ? 1 : 0;
 
@@ -819,7 +841,7 @@ export const measure = (side: Side, seen: Seen) => {
     switch (goal.type) {
       case "constellationCount":
         if (size >= goal.size) sets++;
-        else loose++;
+        else bySize[size]!++;
         break;
       case "constellationTag":
         tagAll += tags;
@@ -859,10 +881,20 @@ export const measure = (side: Side, seen: Seen) => {
       left = goal.n - largest;
       ratio = (largest + Math.min(0.9, 0.25 * second)) / goal.n;
       break;
-    case "constellationCount":
-      left = goal.n - sets;
-      ratio = (sets + Math.min(0.9, 0.35 * loose)) / goal.n;
+    case "constellationCount": {
+      // The constellations nearest to done count for the cards they hold; what is missing is cards.
+      let held = Math.min(sets, goal.n) * goal.size;
+      let open = goal.n - sets;
+      for (let k = goal.size - 1; k > 0 && open > 0; k--) {
+        const n = Math.min(open, bySize[k]!);
+        held += SEED * n * k;
+        open -= n;
+      }
+      const all = goal.n * goal.size;
+      left = sets >= goal.n ? 0 : Math.max(1, Math.ceil(all - held));
+      ratio = held / all;
       break;
+    }
     case "constellationTag":
       left = goal.n - current;
       ratio = (current + Math.min(0.9, 0.3 * (tagAll - current))) / goal.n;

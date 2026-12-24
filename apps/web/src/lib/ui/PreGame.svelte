@@ -262,13 +262,14 @@
   .words .ui-desc {
     min-height: 2lh;
   }
+  /* The name has a row to itself, so a long one is not cut for the tag and the state under it. */
   .who {
-    display: flex;
+    display: grid;
+    grid-template-columns: 21px auto minmax(0, 1fr);
     align-items: baseline;
-    gap: var(--sp-3);
-    min-height: 34px;
   }
   .name {
+    grid-column: 2 / -1;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
@@ -280,7 +281,6 @@
   /* A status light scribbled in with the point: dim while the seat is away. */
   .dot {
     position: relative;
-    flex: none;
     align-self: center;
     width: 9px;
     height: 9px;
@@ -296,13 +296,15 @@
     background: var(--px-halo-good) center / contain no-repeat;
   }
   .tag {
-    flex: none;
+    grid-area: 2 / 2;
     font-size: var(--fs-small);
     color: var(--ink-dim);
   }
+  .tag:not(:empty) {
+    margin-right: var(--sp-3);
+  }
   .state {
-    flex: none;
-    margin-left: auto;
+    grid-area: 2 / 3;
     font-size: var(--fs-body);
     font-weight: 500;
     color: var(--ink-dim);
@@ -370,6 +372,11 @@
       justify-self: start;
     }
   }
+  @media (max-width: 900px) {
+    .seat {
+      grid-template-columns: 96px minmax(0, 1fr);
+    }
+  }
   @media (max-width: 820px) {
     .seats {
       grid-template-columns: minmax(0, 1fr);
@@ -377,7 +384,6 @@
       padding-bottom: 48px;
     }
     .seat {
-      grid-template-columns: 96px minmax(0, 1fr);
       height: 118px;
     }
     .words {

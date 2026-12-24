@@ -253,7 +253,9 @@ export const describeAction = (view: PlayerView, a: Action) => {
       const preview = previewInvoke(view, view.seat, a.path)
         .map((c) => {
           const fx = c.effects.filter((e) => e.active).map((e) => `${e.text} [${e.kind}]`);
-          return fx.length ? `${nm(c.card)}: ${fx.join("; ")}` : null;
+          return fx.length
+            ? `${nm(c.card)}: ${fx.join("; ")}${c.twice ? " (twice, by resonance)" : ""}`
+            : null;
         })
         .filter(Boolean);
       return `invoke ${a.path.map(cellOf).join(" -> ")} (${a.path.join(" ")})${preview.length ? ` => ${preview.join(" | ")}` : " => nothing"}`;

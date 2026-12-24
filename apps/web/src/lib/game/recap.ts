@@ -41,12 +41,19 @@ export const recapOf = (
   const lines: { text: string; cards: CardId[]; t: "move" | "mine"; weight: number }[] = [];
   const bare = (name: string) => name.replace(/^The /, "");
   const titled = (card: CardId, def?: string | null) => (def ? getCard(def).name : nameOf(card));
-  /** "your Wick", "their Shroud": whose it is matters more than its article. */
-  const owned = (card: CardId, mat: Seat, def?: string | null) => {
+  /** "your Wick", "its Shroud" after the card that did it: whose it is matters more than its article. */
+  const owned = (card: CardId, mat: Seat, def?: string | null, theirs = "its") => {
     const name = titled(card, def);
     if (name === "a hidden card") return mat === me ? "your face-down card" : "a face-down card";
-    return `${mat === me ? "your" : `${who}’s`} ${bare(name)}`;
+    return `${mat === me ? "your" : theirs} ${bare(name)}`;
   };
+  /** Said once for them all: "your Cairn and Nettle". */
+  const together = (names: ReadonlyArray<string>, whose: string) =>
+    list(
+      names.map((n, i) =>
+        i > 0 && names[i - 1]!.startsWith(whose) && n.startsWith(whose) ? n.slice(whose.length) : n,
+      ),
+    );
   const say = (text: string, cards: CardId[], mine: boolean, weight: number) => {
     const last = lines.at(-1);
     // A card that resolves twice says so once.
@@ -69,8 +76,11 @@ export const recapOf = (
       if (on.length === 0) continue;
       const names =
         on.length > 2
-          ? `${on.length} of ${mat === me ? "your" : `${who}’s`} cards`
-          : list(on.map((x) => (x.card === source ? "itself" : owned(x.card, mat, x.def))));
+          ? `${on.length} of ${mat === me ? "your" : "its"} cards`
+          : together(
+              on.map((x) => (x.card === source ? "itself" : owned(x.card, mat, x.def))),
+              mat === me ? "your " : "its ",
+            );
       say(text(names), [source, ...on.map((x) => x.card)], mat === me, 1);
     }
   };
@@ -84,7 +94,7 @@ export const recapOf = (
         const what = head.def && !down ? getCard(head.def).name : "a card face down";
         const over = details.find((d) => d.type === "destroyed");
         say(
-          `${who} played ${what}${head.placement === "reversed" ? " reversed" : ""}${head.mat === me ? " on your mat" : ""}${over ? `, over ${owned(over.card, over.owner, over.def)}` : ""}`,
+          `${who} played ${what}${head.placement === "reversed" ? " reversed" : ""}${head.mat === me ? " on your mat" : ""}${over ? `, over ${owned(over.card, over.owner, over.def, "their own")}` : ""}`,
           [head.card],
           head.mat === me,
           2,

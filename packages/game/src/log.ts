@@ -132,6 +132,8 @@ const skipped = (e: Extract<GameEvent, { type: "skipped" }>, src: string, ids: s
       return `  ${ids} skips the ${noun(e.op)} from ${src}`;
     case "handFull":
       return `  ${src}: full hand, no ${noun(e.op)}`;
+    case "idle":
+      return `  ${src} did nothing, so it stays face up`;
     case "gone":
       return `  ${src} left play before its ${noun(e.op)} resolved`;
     case "warded":

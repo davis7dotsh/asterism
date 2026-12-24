@@ -25,6 +25,8 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** How long a hint, a refusal or "press again" stays up. */
 const SAY_MS = 2400;
 const ARM_MS = 2200;
+/** The second click of a double click is not a second thought. */
+const SURE_MS = 400;
 /** The wait before a turn with nothing left in it ends itself. */
 export const AUTO_END_MS = 1400;
 
@@ -51,6 +53,7 @@ export class Helm {
 
   #sayTimer: ReturnType<typeof setTimeout> | null = null;
   #armTimer: ReturnType<typeof setTimeout> | null = null;
+  #armedAt = 0;
   #unsub: () => void;
 
   constructor(table: Table) {
@@ -75,7 +78,10 @@ export class Helm {
         this.did = "";
         return;
       case "impact":
-        this.did = cue.label;
+        this.did = cue.note ? `${cue.label}, ${cue.note}` : cue.label;
+        return;
+      case "fizzle":
+        if (cue.label) this.did = cue.label;
         return;
       case "resonance":
         this.did = "Resonates";
@@ -124,7 +130,7 @@ export class Helm {
     const legal = t.invokePaths.some(
       (p) => p.length === path.length && p.every((id, i) => path[i] === id),
     );
-    return { n: path.length, most, legal };
+    return { n: path.length, most, legal, idle: !t.does(path) };
   });
 
   endTurn() {
@@ -132,9 +138,11 @@ export class Helm {
     if (!t.canEndTurn || t.animating || t.prompt) return;
     if (settings.now.confirmEnd && this.left && !this.armed) {
       this.armed = true;
+      this.#armedAt = performance.now();
       this.#armTimer = setTimeout(() => (this.armed = false), ARM_MS);
       return;
     }
+    if (this.armed && performance.now() - this.#armedAt < SURE_MS) return;
     this.disarm();
     t.endTurn();
   }
@@ -192,12 +200,13 @@ export class Helm {
         run: () => {},
       };
     if (m.t === "invoke" && this.invoke) {
-      const { n, most, legal } = this.invoke;
+      const { n, most, legal, idle: nothing } = this.invoke;
       return {
         id: "invoke",
         label: n < most ? `Invoke ${n} of ${most}` : `Invoke ${n === 1 ? "it" : `all ${n}`}`,
         key: "R",
-        tone: n > 1 || most === 1 ? "go" : "quiet",
+        // Every effect on it is struck out: you may, but it is not the move.
+        tone: !nothing && (n > 1 || most === 1) ? "go" : "quiet",
         disabled: !legal,
         run: () => t.confirm(),
       };
@@ -214,7 +223,14 @@ export class Helm {
         run: () => t.confirm(),
       };
     if (this.armed)
-      return { ...idle, label: "End anyway?", note: this.left, tone: "warn", disabled: false };
+      return {
+        ...idle,
+        id: "end-sure",
+        label: "End anyway?",
+        note: this.left,
+        tone: "warn",
+        disabled: false,
+      };
     return {
       ...idle,
       tone: !this.left && t.canEndTurn && !t.animating ? "go" : "quiet",

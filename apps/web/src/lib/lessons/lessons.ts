@@ -142,7 +142,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     goal: "Draw 3 cards with one invoke",
     line: "Cards act in the order you trace them",
     hint: "Start on Dawnbell so Wick is 3rd",
-    learned: "The order decides what a path does",
+    learned: "The badge is power: steps per path",
     mine: [
       ["wick.ember", 2, 1],
       ["saltline.root", 4, 1],
@@ -169,22 +169,22 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     lost: (p) => did(p, "played"),
   },
   {
-    // Traced the other way the path ends on Cinder Vow, which has nothing to repeat.
+    // Traced the other way the path ends on Nettle, and harm does not repeat.
     id: "resonate",
     goal: "Make Wick act twice",
     line: "A path of 4+ repeats its last card",
     hint: "Trace all four and end on Wick",
     learned: "That second time is resonance",
     mine: [
-      ["cinder-vow.ember", 1, 0],
+      ["nettle.root", 1, 0],
       ["survey-chain.veil", 1, 2],
       ["saltline.root", 3, 2],
       ["wick.ember", 5, 2],
     ],
     hand: [],
     plays: 0,
-    way: [trace("cinder-vow.ember", "survey-chain.veil", "saltline.root", "wick.ember")],
-    met: (p) => did(p, "resonated"),
+    way: [trace("nettle.root", "survey-chain.veil", "saltline.root", "wick.ember")],
+    met: ({ events }) => events.some((e) => e.type === "resonated" && e.def === "wick.ember"),
     lost: (p) => did(p, "invoked"),
   },
   {
@@ -218,7 +218,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     goal: "Link 5 cards this turn",
     line: "Offer two cards to play one more",
     hint: "Offer Undertow and Cairn",
-    learned: `Only while they have ${OFFERING_GAP}+ more cards`,
+    learned: `Only if they have ${OFFERING_GAP}+ more face up`,
     mine: [
       ["wick.ember", 1, 1],
       ["dawnbell.root", 3, 1],
@@ -244,7 +244,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     },
   },
   {
-    // 7 linked, 3 in hand, 1 play. Threshold gives one more and, resonating, another.
+    // 9 linked, 3 in hand, 1 play. The Gate gives two more, turns face down (8 linked) and so never repeats.
     id: "win",
     goal: "Win: link 11 cards",
     line: "End a path of 4+ on the Gate",

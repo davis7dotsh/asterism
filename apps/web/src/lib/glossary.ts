@@ -1,4 +1,11 @@
-import { GLOSSARY, type CardDef, type RulesConfig, glossaryFor } from "@asterism/game";
+import {
+  GLOSSARY,
+  type CardDef,
+  type GlossaryEntry,
+  OFFERING_HAND,
+  type RulesConfig,
+  glossaryFor,
+} from "@asterism/game";
 import { cap, terms } from "#lib/terms.svelte.ts";
 
 /**
@@ -17,6 +24,8 @@ const variant = (term: string, text: string, r: RulesConfig) => {
           ? text
           : text.replace(/; only one path a turn[^.]*/, "")
         : "Once per turn per constellation, trace a path through its connected cards from any start to any end, no card twice; only the last card resolves, its numbers raised by half the other cards on the path (rounded down).";
+    case "Offering":
+      return text.replace(/\.$/, `; you need ${OFFERING_HAND} cards in hand.`);
     case "Resonance":
       return text.replace("4 or more", `${r.resonance} or more`);
     case "Reversed":
@@ -42,6 +51,12 @@ const variant = (term: string, text: string, r: RulesConfig) => {
   }
 };
 
+/** A word on the cards and in the filters that the engine's glossary does not explain. */
+const LESSER: GlossaryEntry = {
+  term: "Lesser card",
+  text: "A card with a suit: every card in a deck that is not a major.",
+};
+
 /** v0 names replaced with this browser's picks from the Design Lab. */
 export const named = (s: string) =>
   s
@@ -56,14 +71,19 @@ const exists = (term: string, r: RulesConfig) =>
 
 /** Every keyword, worded for these rules. */
 export const glossary = (rules: RulesConfig) =>
-  GLOSSARY.filter((g) => exists(g.term, rules)).map((g) => ({
-    term: named(g.term),
-    text: named(variant(g.term, g.text, rules)),
-  }));
+  GLOSSARY.flatMap((g) => (g.term === "Great Work" ? [LESSER, g] : [g]))
+    .filter((g) => exists(g.term, rules))
+    .map((g) => ({
+      term: named(g.term),
+      text: named(variant(g.term, g.text, rules)),
+    }));
 
 /** The keywords one card's text uses, worded for these rules. */
 export const glossaryOf = (def: CardDef, rules: RulesConfig) =>
-  glossaryFor(def).map((g) => ({
+  [
+    ...glossaryFor(def),
+    ...(/lesser card/i.test(`${def.text} ${def.reversedText}`) ? [LESSER] : []),
+  ].map((g) => ({
     term: named(g.term),
     text: named(variant(g.term, g.text, rules)),
   }));

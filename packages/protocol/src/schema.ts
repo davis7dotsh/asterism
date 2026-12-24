@@ -17,8 +17,9 @@ import { Schema } from "effect";
  * Bumped on every wire-incompatible change. Clients send theirs in `hello` before anything
  * else and compare it with the server's; a mismatch is the `Outdated` room error.
  * 1: before the handshake existed. 2: private decks (`SeatInfo.greatWork`/`deckSize`).
+ * 3: resonance, offerings, redraws, echoes, recovery, chosen discards, the `idle` skip.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** `hello` payload and reply. Never change this shape: every version must be able to read it. */
 export const Hello = Schema.Struct({ protocol: Schema.Int });

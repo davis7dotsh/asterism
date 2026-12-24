@@ -240,12 +240,11 @@ export const perform = async (page: Page, s: Probe, how: How = "click") => {
       // The page ignores E in the first moments of a turn, in case it was meant for the last one.
       await page.waitForTimeout(700);
       await page.keyboard.press("e");
-      // With something left to do the table asks twice.
-      return page
-        .evaluate(() => {
-          const t = Reflect.get(Reflect.get(window, "__asterism"), "table");
-          return t.myTurn && !t.animating;
-        })
-        .then((still) => (still ? page.keyboard.press("e") : undefined));
+      // With something left to do the table asks twice, and takes no answer at once.
+      if (await page.getByRole("button", { name: "End anyway?" }).count()) {
+        await page.waitForTimeout(450);
+        await page.keyboard.press("e");
+      }
+      return;
   }
 };

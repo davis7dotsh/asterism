@@ -39,6 +39,21 @@ const FIXTURES: Record<string, Partial<CardDef>> = {
     effects: [fx.flip("up", one("own", { face: "down", lesser: true })), fx.draw(1)],
   },
   "test.surprise": { ports: ports("W"), effects: [], reveal: [fx.draw(1)] },
+  "test.key": {
+    ports: ports("NS"),
+    effects: [
+      fx.extraPlay(1, { when: pathPosition(2) }),
+      fx.flip("down", self, { when: pathPosition(2) }),
+    ],
+  },
+  "test.hush": {
+    ports: ports("EW"),
+    effects: [
+      fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(2) }),
+      fx.flip("down", self, { when: pathPosition(2) }),
+    ],
+  },
+  "test.salt": { ports: ports("EW"), effects: [fx.ward(all("own", "row"))] },
   "test.guard": { ports: ports("EW"), effects: [fx.ward(one("own")), fx.draw(1)] },
   "test.slide": { ports: ports("NS"), effects: [fx.move(one("own"), { slide: true })] },
   "test.corners": {

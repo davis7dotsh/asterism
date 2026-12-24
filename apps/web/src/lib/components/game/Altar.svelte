@@ -28,7 +28,7 @@
     <div class="place" style:width="{cardW}px" style:height="{cardW * ratio}px" style:background-image={places[i]}>
       {#if id}
         {#key id}
-          <button type="button" in:lie aria-label="Take back {getCard(defs.get(id) ?? null).name}" onclick={() => table.offerCard(id)}>
+          <button type="button" data-held={id} in:lie aria-label="Take back {getCard(defs.get(id) ?? null).name}" onclick={() => table.offerCard(id)}>
             <CardFace card={getCard(defs.get(id) ?? null)} size="medium" {look} width={cardW} />
           </button>
         {/key}

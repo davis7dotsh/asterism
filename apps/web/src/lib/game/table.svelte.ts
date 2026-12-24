@@ -109,7 +109,7 @@ const VICTORY_MS = 1500;
 
 const NO_MATS: ReadonlySet<Seat> = new Set();
 /** Touch has no click. */
-const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+export const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 /**
  * Everything the board shows and every choice the player is making. Derives what is
@@ -262,12 +262,12 @@ export class Table {
       sightlines(b, mat).filter((l) => l.connected && (l.from === m.card || l.hit === m.card))
         .length / 2;
     return new Map(
-      this.playSpots.map((spot) => {
+      this.#plays.map((spot) => {
         const r = applyAction(state, me, {
           type: "play",
           card: m.card,
           cell: spot.cell,
-          placement: m.placement,
+          placement: spot.placement,
           ...(spot.mat === me ? {} : { mat: spot.mat }),
         });
         const n = Result.isSuccess(r) ? links(r.success.state, spot.mat) : 0;
@@ -312,7 +312,7 @@ export class Table {
     const me = v.players[this.seat];
     const press = touch ? "Tap" : "Click";
     const play = this.playable.size > 0;
-    const invoke = this.invokable.size > 0;
+    const invoke = this.tally.ready > 0;
     const first = v.mats[this.seat].every((s) => s === null);
     if (this.canMulligan && play) return { t: "redraw", text: "Play a card, or redraw your hand" };
     if (play && first) return { t: "play", text: `${press} a card, then a lit cell` };
@@ -334,17 +334,38 @@ export class Table {
     return slot.spent && (this.settledSpent === null || this.settledSpent.has(slot.id));
   }
 
-  /** Your constellations: how many can still be invoked this turn, and how many already were. */
+  /** Whether invoking this path would do anything at all: not when every condition on it fails. */
+  does(path: ReadonlyArray<CardId>) {
+    const v = this.shown;
+    if (!v || this.seat === null) return false;
+    return previewInvoke(v, this.seat, path).some((c) => c.effects.some((e) => e.active));
+  }
+
+  /**
+   * Your constellations: how many are worth invoking this turn, and how many already were. Of the
+   * lone cards only as many count as may still be invoked alone.
+   */
   tally = $derived.by(() => {
     const v = this.shown;
     if (!v || this.seat === null) return { ready: 0, invoked: 0, total: 0 };
-    const mine = v.players[this.seat].constellations;
+    const me = v.players[this.seat];
+    const mine = me.constellations;
+    const ready = this.invokable.size === 0 ? [] : mine.filter((c) => this.#worth(c.cards));
+    const lone = ready.filter((c) => c.cards.length === 1).length;
+    const most = v.config.soloInvokes || lone;
     return {
-      ready: mine.filter((c) => c.cards.some((id) => this.invokable.has(id))).length,
+      ready: ready.length - lone + Math.min(lone, most),
       invoked: this.myTurn ? mine.filter((c) => c.spent).length : 0,
       total: mine.length,
     };
   });
+
+  /** Some path through these cards does something. The longest are tried first: they meet the most conditions. */
+  #worth(cards: ReadonlyArray<CardId>) {
+    const own = new Set(cards.filter((id) => this.invokable.has(id)));
+    const paths = this.invokePaths.filter((p) => own.has(p[0]!));
+    return paths.toSorted((a, b) => b.length - a.length).some((p) => this.does(p));
+  }
 
   /** The card shown large, as it is now: a hovered mat card that flips or is spent updates in place. */
   inspected = $derived.by((): Inspect | null => {
@@ -365,17 +386,26 @@ export class Table {
     };
   });
 
-  /** Cells the selected hand card can go to with the selected placement. */
-  playSpots = $derived.by((): ReadonlyArray<Spot> => {
+  /**
+   * Cells the selected hand card can go to, and how it would lie there: as chosen, or face down on
+   * their mat, where that is the only way it can go.
+   */
+  #plays = $derived.by((): ReadonlyArray<Spot & { readonly placement: Placement }> => {
     const m = this.mode;
     if (m.t !== "play" || this.seat === null) return [];
     const me = this.seat;
-    return this.legal.flatMap((a) =>
-      a.type === "play" && a.card === m.card && a.placement === m.placement
-        ? [{ mat: a.mat ?? me, cell: a.cell }]
+    const all = this.legal.flatMap((a) =>
+      a.type === "play" && a.card === m.card
+        ? [{ mat: a.mat ?? me, cell: a.cell, placement: a.placement }]
         : [],
     );
+    const chosen = all.filter((s) => s.placement === m.placement);
+    const theirs = chosen.some((s) => s.mat !== me)
+      ? []
+      : all.filter((s) => s.mat !== me && s.placement === "down");
+    return [...chosen, ...theirs];
   });
+  playSpots: ReadonlyArray<Spot> = $derived(this.#plays);
 
   /** Placements the selected hand card has at least one legal cell for. */
   placements = $derived.by((): ReadonlySet<Placement> => {
@@ -391,12 +421,13 @@ export class Table {
     const m = this.mode;
     const h = this.hover;
     if (m.t !== "play" || !h || this.seat === null) return null;
-    if (!this.playSpots.some((s) => s.mat === h.mat && sameCell(s.cell, h.cell))) return null;
+    const spot = this.#plays.find((s) => s.mat === h.mat && sameCell(s.cell, h.cell));
+    if (!spot) return null;
     return {
       type: "play",
       card: m.card,
       cell: h.cell,
-      placement: m.placement,
+      placement: spot.placement,
       ...(h.mat !== this.seat ? { mat: h.mat } : {}),
     };
   });
@@ -580,6 +611,8 @@ export class Table {
       this.victory = this.#winners(b.view, path, how?.reason === "greatWork");
       this.finale = false;
       this.settledSpent = null;
+      // Another game may use the same ids for other cards: the history tells them all again.
+      if (b.history) this.#names.clear();
       this.#commit(b.view);
       if (b.history) {
         this.log = [];
@@ -589,7 +622,9 @@ export class Table {
         this.#logEvents(b.history);
         this.narration = null;
       } else if (this.log.length === 0 && b.view.turn > 1)
-        this.#pushLog([{ text: `Joined on turn ${b.view.turn}`, level: "turn", seat: null }]);
+        this.#pushLog([
+          { text: `Joined on turn ${Math.ceil(b.view.turn / 2)}`, level: "turn", seat: null },
+        ]);
       return;
     }
     this.#queue.push(b);
@@ -729,7 +764,7 @@ export class Table {
           this.#before = live ? (this.shown?.players[e.seat].progress.current ?? null) : null;
         }
         lines.push({
-          text: `Turn ${e.turn} · ${this.seatName(e.seat)}`,
+          text: `Turn ${Math.ceil(e.turn / 2)} · ${this.seatName(e.seat)}`,
           level: "turn",
           seat: e.seat,
         });
@@ -840,7 +875,13 @@ export class Table {
       drop: this.#drop,
     });
     this.#drop = null;
-    this.stageMats = new Set(batch.events.flatMap(matsOf));
+    // An offering lies on its altar until it is taken from there.
+    if (this.mode.t === "offer") this.mode = { t: "idle" };
+    this.stageMats = new Set([
+      ...batch.events.flatMap(matsOf),
+      // Cause and effect belong in one picture: the path goes on where it began.
+      ...(before.resolving ? [before.active] : []),
+    ]);
     this.shown = openStage(before);
     this.#playing = { batch, rest: beats };
     const turning = this.camera?.(this.stageMats) ?? 0;
@@ -885,7 +926,10 @@ export class Table {
       this.cues.emit(
         cue.t === "land"
           ? { ...cue, links: this.#linksOf(next, cue.card, cue.mat) }
-          : scaleCue(cue, k),
+          : scaleCue(
+              cue.t === "impact" && this.#fillsHand(v, cue) ? { ...cue, note: "hand full" } : cue,
+              k,
+            ),
       );
       if (cue.t === "step" && this.settledSpent && this.fxPath)
         this.settledSpent = new Set([...this.settledSpent, ...this.fxPath.slice(0, cue.index)]);
@@ -894,6 +938,13 @@ export class Table {
     this.shown = next;
     this.#pulse(m.marks ?? []);
     this.#countProgress(next);
+  }
+
+  /** These draws bring a hand to its limit: whatever else the card would draw is not drawn. */
+  #fillsHand(view: PlayerView, cue: { readonly op: string; readonly n: number }) {
+    const { handLimit } = view.config;
+    if (cue.op !== "draw" || handLimit <= 0) return false;
+    return view.players[view.active].handCount + cue.n >= handLimit;
   }
 
   #linksOf(view: PlayerView, card: CardId, mat: Seat) {
@@ -934,7 +985,7 @@ export class Table {
     if (batch.view.winner === null || !batch.events.length || this.victory) return;
     this.#crown(
       batch.view,
-      path,
+      path ?? this.#lastPath,
       batch.events.some((e) => e.type === "won" && e.reason === "greatWork"),
       0,
     );
@@ -962,17 +1013,23 @@ export class Table {
     });
   }
 
+  /** The path the game was won on, once the board has let go of it. */
+  #lastPath: ReadonlyArray<CardId> | null = null;
+
   /** The game is won: the board shows how, and only then does the finale cover it. */
   async #win(batch: Batch, played: boolean) {
     const path = this.fxPath;
+    this.#lastPath = path;
     const ms = played ? VICTORY_MS : VICTORY_MS / 3;
     this.#countProgress(batch.view);
     this.#commit(batch.view);
-    if (batch.view.winner !== null && batch.view.winner !== "draw")
-      this.stageMats = new Set([batch.view.winner]);
+    // The mat that won comes into view first: its light is thrown from where its cards then are.
+    const won = this.#winners(batch.view, path, played);
+    this.stageMats = won?.cards.length ? new Set([won.seat]) : NO_MATS;
     const turning = this.camera?.(this.stageMats) ?? 0;
+    if (turning > 0 && !(await this.#wait(turning))) return false;
     this.#crown(batch.view, path, played, (ms * settings.pace) / this.#rush);
-    if (!(await this.#wait(ms + turning))) return false;
+    if (!(await this.#wait(ms))) return false;
     this.finale = true;
     return true;
   }
@@ -1051,7 +1108,7 @@ export class Table {
     this.#cursor = null;
     this.#drop = drop && action.type === "play" ? { card: action.card, ...drop } : null;
     if (this.myTurn) this.recap = [];
-    this.mode = { t: "idle" };
+    if (action.type !== "offer") this.mode = { t: "idle" };
     this.hover = null;
     // The pointer still rests on what was clicked: its large card would cover what happens next.
     this.closePeek();
@@ -1102,10 +1159,7 @@ export class Table {
     if (m.t === "offer") return this.offerCard(card);
     if (m.t === "play" && m.card === card) return this.cancel();
     if (!this.playable.has(card)) return this.refuse(this.#whyNotPlay(), card);
-    // With a play onto their mat waiting (Cairn), a card comes up face down, so their mat lights at once.
-    const wedge = this.seat !== null && (this.shown?.players[this.seat].hexPlays ?? 0) > 0;
-    const keep = m.t === "play" ? m.placement : wedge ? "down" : "upright";
-    const placement = this.#placementFor(card, keep);
+    const placement = this.#placementFor(card, m.t === "play" ? m.placement : "upright");
     this.mode = { t: "play", card, placement };
     this.cues.emit({ t: "pick" });
   }
@@ -1296,7 +1350,12 @@ export class Table {
         if (this.#grew.card === card && performance.now() - this.#grew.at < DOUBLE_MS) return;
         // One card of a constellation that could go further: only the button or a key means that.
         if (m.path.length === 1 && this.nextSteps.size > 0)
-          return this.refuse("Click a lit card to go on, or press R to invoke this one", card);
+          return this.refuse(
+            touch
+              ? "Tap a lit card to go on, or the button to invoke this one"
+              : "Click a lit card to go on, or press R to invoke this one",
+            card,
+          );
         return this.confirm();
       }
       if (at >= 0) return this.#trace(m.path.slice(0, at + 1));
@@ -1399,9 +1458,14 @@ export class Table {
     if (this.inspect && !this.inspect.pinned) this.inspect = null;
   }
 
-  pin(card: Omit<Inspect, "pinned">) {
+  /**
+   * Open a card to read. Asked for again it closes, except by a `finger`: one long press may be
+   * told twice, by a timer and by the browser's own menu event.
+   */
+  pin(card: Omit<Inspect, "pinned">, finger = false) {
     this.#stopPeek();
     const same = this.inspect?.pinned && this.inspect.def === card.def;
+    if (same && finger) return;
     this.inspect = same ? null : { ...card, pinned: true };
   }
 
@@ -1478,7 +1542,7 @@ export class Table {
   /** Put a hand card in the offering or take it out. The second one completes the choice. */
   offerCard(card: CardId) {
     const m = this.mode;
-    if (m.t !== "offer") return;
+    if (m.t !== "offer" || this.#acting) return;
     const cards = m.cards.includes(card)
       ? m.cards.filter((c) => c !== card)
       : [...m.cards, card].slice(-2);
