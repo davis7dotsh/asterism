@@ -136,7 +136,9 @@ export const renderPrompt = (view: PlayerView) => {
     case "chooseCell":
       return `${head}: choose a cell for ${nm(p.card)} on ${P(p.mat)}'s mat: ${p.options.map(cellName).join(" ")} (or skip)`;
     case "chooseDeckCard":
-      return `${head}: choose from your deck: ${p.options.map((o) => `${o.id} ${defName(o.def)}`).join(", ")} (or skip)`;
+      return `${head}: choose from your ${p.from ?? "deck"}: ${p.options.map((o) => `${o.id} ${defName(o.def)}`).join(", ")} (or skip)`;
+    case "chooseHandCard":
+      return `${head}: you must discard. Choose from your hand: ${p.options.map((o) => `${o} ${nm(o)}`).join(", ")} (skip leaves it to chance)`;
   }
 };
 
@@ -251,7 +253,9 @@ export const describeAction = (view: PlayerView, a: Action) => {
       const preview = previewInvoke(view, view.seat, a.path)
         .map((c) => {
           const fx = c.effects.filter((e) => e.active).map((e) => `${e.text} [${e.kind}]`);
-          return fx.length ? `${nm(c.card)}: ${fx.join("; ")}` : null;
+          return fx.length
+            ? `${nm(c.card)}: ${fx.join("; ")}${c.twice ? " (twice, by resonance)" : ""}`
+            : null;
         })
         .filter(Boolean);
       return `invoke ${a.path.map(cellOf).join(" -> ")} (${a.path.join(" ")})${preview.length ? ` => ${preview.join(" | ")}` : " => nothing"}`;
@@ -263,7 +267,13 @@ export const describeAction = (view: PlayerView, a: Action) => {
     case "pickCell":
       return `pick cell ${cellName(a.cell)}`;
     case "skip":
-      return "skip the prompt";
+      return view.prompt?.type === "chooseHandCard" ? "discard at random" : "skip the prompt";
+    case "skipRest":
+      return "skip every choice left on this path";
+    case "offer":
+      return `offer ${a.cards.map((c) => `${c} ${nm(c)}`).join(" and ")} to play one more card`;
+    case "mulligan":
+      return "redraw your opening hand";
     case "endTurn":
       return "end turn";
     case "concede":

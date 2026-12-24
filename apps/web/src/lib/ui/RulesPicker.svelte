@@ -57,6 +57,8 @@
   @media (max-width: 560px) {
     .rules {
       grid-template-columns: minmax(0, 1fr);
+      --seg-pad: 4px;
+      --seg-wrap: normal;
       gap: 6px;
     }
   }

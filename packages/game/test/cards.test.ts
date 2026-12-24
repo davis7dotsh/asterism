@@ -28,6 +28,8 @@ const KEYWORD: Record<CardEffect["op"], RegExp> = {
   ward: /ward/i,
   mark: /sigil/i,
   discard: /discard/i,
+  recover: /from your void/i,
+  echo: /repeat/i,
 };
 
 const TAROT =
@@ -47,6 +49,8 @@ describe("card pool", () => {
 
   test("text names every effect it performs, in each mode", () => {
     for (const c of CARD_LIST) {
+      // An echo's text says what it copies, not the condition that it must follow a card.
+      const isEcho = (e: CardEffect) => e.op === "echo";
       const [main, reveal = ""] = c.text.split("Reveal:");
       for (const e of c.effects) expect(main, `${c.id} ${e.op}`).toMatch(KEYWORD[e.op]);
       for (const e of c.reveal ?? [])
@@ -55,16 +59,25 @@ describe("card pool", () => {
       expect(Boolean(c.reversed), `${c.id} reversed text`).toBe(c.reversedText !== undefined);
       for (const e of c.reversed ?? [])
         expect(c.reversedText, `${c.id} reversed ${e.op}`).toMatch(KEYWORD[e.op]);
-      for (const e of [...c.effects, ...(c.reveal ?? [])]) {
+      for (const e of [...c.effects, ...(c.reveal ?? [])].filter((e) => !isEcho(e))) {
         if (e.when?.if === "endsPath") expect(c.text, c.id).toMatch(/ends a path of \d\+/i);
         if (e.when?.if === "endsPath") expect(c.text, c.id).toContain(`${e.when.n}+`);
         if (e.when?.if === "pathPosition")
-          expect(c.text, c.id).toContain(`${e.when.n}${e.when.n === 2 ? "nd" : "rd"}+ on the path`);
+          expect(c.text, c.id).toContain(
+            `${e.when.n}${["th", "st", "nd", "rd"][e.when.n] ?? "th"}+ on the path`,
+          );
+        if (e.when?.if === "behind") expect(c.text, c.id).toContain("Behind:");
         if (e.when?.if === "leap") expect(c.text, c.id).toContain(`Leap ${e.when.n}+`);
         if (e.op === "search" && e.tag)
           expect(c.text.toLowerCase(), c.id).toContain(`${e.tag} card`);
         if ("target" in e && e.target.pick === "one" && e.target.side === "enemy")
           expect(c.text + (c.reversedText ?? ""), c.id).toMatch(/enemy/);
+      }
+      expect(Boolean(c.lost), `${c.id} lost clause`).toBe(c.text.includes("When destroyed:"));
+      for (const e of c.lost ?? []) {
+        // The engine only draws for a destroyed card: anything else would need its own support.
+        expect(e.op, c.id).toBe("draw");
+        expect(c.text, c.id).toMatch(/When destroyed: draw/);
       }
       for (const st of c.statics ?? [])
         expect(c.text, c.id).toMatch(st.type === "power" ? /power/ : /pass through/);
@@ -89,11 +102,13 @@ describe("card pool", () => {
               ? "mark"
               : e.op === "destroy" || e.op === "discard"
                 ? "harm"
-                : side === null
-                  ? "gain"
-                  : side === "enemy"
-                    ? "harm"
-                    : "shape";
+                : e.op === "echo"
+                  ? "shape"
+                  : side === null
+                    ? "gain"
+                    : side === "enemy"
+                      ? "harm"
+                      : "shape";
         expect(e.kind, `${c.id} ${e.op}`).toBe(expected);
       }
   });
@@ -121,7 +136,7 @@ describe("card pool", () => {
 
 /** Keywords a new player has to look up, and the glossary entry that must explain each. */
 const JARGON: ReadonlyArray<[RegExp, string]> = [
-  [/\d(nd|rd)\+ on the path/i, "2nd+ on the path"],
+  [/\d(nd|rd|th)\+ on the path/i, "2nd+ on the path"],
   [/ends a path of/i, "Ends a path of N+"],
   [/reveal:/i, "Reveal"],
   [/revers|upright/i, "Reversed"],
@@ -143,6 +158,9 @@ const JARGON: ReadonlyArray<[RegExp, string]> = [
   [/\b(edge|corners?)\b/i, "Edge, corner"],
   [/\bslide/i, "Slide"],
   [/on the enemy mat/i, "Enemy mat play"],
+  [/\bbehind:/i, "Behind"],
+  [/\brepeat/i, "Repeat"],
+  [/when destroyed/i, "When destroyed"],
 ];
 
 describe("glossary", () => {

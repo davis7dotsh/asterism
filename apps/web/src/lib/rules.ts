@@ -1,4 +1,4 @@
-import { DEFAULT_RULES, MAT_PRESETS, type RulesConfig } from "@asterism/game";
+import { DEFAULT_RULES, MAT_PRESETS, OFFERING_GAP, type RulesConfig } from "@asterism/game";
 
 /** Sections of the rules dialog, in order. The mat size sits in the first. */
 export const RULE_GROUPS = ["The mat", "Invoking", "Your turn"] as const;
@@ -31,6 +31,43 @@ export const RULE_CHOICES = [
       { value: "cards", label: "Cards" },
     ],
   } satisfies Choice<"pathLength">,
+  {
+    key: "resonance",
+    group: "Invoking",
+    label: "A long path's last card resolves twice",
+    options: [
+      { value: 0, label: "Never" },
+      { value: 4, label: "On 4+ cards" },
+      { value: 5, label: "On 5+ cards" },
+    ],
+  } satisfies Choice<"resonance">,
+  {
+    key: "soloInvokes",
+    group: "Invoking",
+    label: "Paths of a single card",
+    options: [
+      { value: 1, label: "One a turn" },
+      { value: 0, label: "No limit" },
+    ],
+  } satisfies Choice<"soloInvokes">,
+  {
+    key: "offering",
+    group: "Your turn",
+    label: "Offering two hand cards for a play",
+    options: [
+      { value: true, label: `They have ${OFFERING_GAP}+ more face up` },
+      { value: false, label: "Not allowed" },
+    ],
+  } satisfies Choice<"offering">,
+  {
+    key: "mulligan",
+    group: "Your turn",
+    label: "Redrawing your opening hand",
+    options: [
+      { value: true, label: "Once" },
+      { value: false, label: "Not allowed" },
+    ],
+  } satisfies Choice<"mulligan">,
   {
     key: "reversed",
     group: "Your turn",
@@ -88,10 +125,10 @@ export const RULE_CHOICES = [
 ] as const;
 
 /** Mat sizes from the engine's presets. The largest is the casual table. */
-export const MATS = Object.values(MAT_PRESETS).map((m, i, all) => ({
+export const MATS = Object.values(MAT_PRESETS).map((m) => ({
   cols: m.cols,
   rows: m.rows,
-  label: `${m.cols} × ${m.rows}${i === all.length - 1 && all.length > 3 ? " casual" : ""}`,
+  label: `${m.cols} × ${m.rows}`,
 }));
 
 /** The casual table: the biggest mat preset. */

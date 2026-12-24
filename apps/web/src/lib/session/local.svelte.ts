@@ -1,6 +1,8 @@
-import { Result } from "effect";
+import { goto } from "$app/navigation";
+import { Option, Result } from "effect";
 import {
   type Action,
+  type BotLevel,
   type GameEvent,
   type GameState,
   type Seat,
@@ -8,18 +10,21 @@ import {
   applyAction,
   createGame,
   eventsFor,
-  heuristicBot,
-  legalActions,
   other,
   viewFor,
 } from "@asterism/game";
-import { Option } from "effect";
+import { settings } from "#lib/game/settings.svelte.ts";
 import { type PracticeSetup, decodeSavedPractice } from "../setup.ts";
+import { createThinker } from "./thinker.ts";
 import type { Batch, GameSession } from "./types.ts";
 
 const STORE = "asterism:practice";
-/** Pause between bot actions so each one can be followed. */
-const BOT_DELAY = 650;
+/** The breath the bot takes before it acts, once the table has shown the last thing. */
+const BREATH = { move: 500, choice: 350, end: 700 } as const;
+/** In a long turn each breath is a little shorter than the last, down to half. */
+const quicker = (moves: number) => Math.max(0.5, 0.88 ** moves);
+
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.max(0, ms)));
 
 const newSeed = () => Math.random().toString(36).slice(2, 10);
 
@@ -32,7 +37,10 @@ export const loadPractice = () => {
 
 export const clearPractice = () => localStorage.removeItem(STORE);
 
-/** A whole game running in the page against the heuristic bot. */
+/** Where a move can be taken back to. */
+type Mark = { readonly state: GameState; readonly history: number; readonly action: Action };
+
+/** A whole game running in the page against a bot. */
 export class LocalSession implements GameSession {
   readonly connection = "local" as const;
   readonly rematchPending = false;
@@ -41,8 +49,15 @@ export class LocalSession implements GameSession {
   error = $state<string | null>(null);
   #state = $state.raw<GameState | null>(null);
   #history: GameEvent[] = [];
-  #listeners = new Set<(b: Batch) => void>();
-  #timer: ReturnType<typeof setTimeout> | null = null;
+  #listeners = new Set<(b: Batch) => Promise<void> | void>();
+  /** Your plays and flips since anything was revealed, drawn or invoked. */
+  #marks = $state.raw<ReadonlyArray<Mark>>([]);
+  /** Settles when the table has shown everything so far. */
+  #shown: Promise<unknown> = Promise.resolve();
+  /** Changes whenever what the bot is thinking about is no longer the game. */
+  #round = 0;
+  #thinker = createThinker();
+  #hurried = false;
 
   constructor(
     setup: PracticeSetup,
@@ -54,7 +69,7 @@ export class LocalSession implements GameSession {
     this.#state = resume ?? this.#fresh();
     this.#history = resume ? [...history] : [];
     this.#save();
-    this.#scheduleBot();
+    void this.#runBot();
   }
 
   get view() {
@@ -85,7 +100,7 @@ export class LocalSession implements GameSession {
   }
 
   #emit(batch: Batch) {
-    for (const fn of this.#listeners) fn(batch);
+    this.#shown = Promise.all([...this.#listeners].map(async (fn) => fn(batch)));
   }
 
   #apply(seat: Seat, action: Action) {
@@ -99,55 +114,103 @@ export class LocalSession implements GameSession {
     this.error = null;
     this.#state = r.success.state;
     const events = eventsFor(r.success.events, this.seat);
+    // Only what told you nothing can be taken back: no draw, no reveal, no planted card uncovered.
+    const plain = events.length === 1 && (action.type === "play" || action.type === "flip");
+    this.#marks =
+      plain && seat === this.seat && r.success.state.winner === null
+        ? [...this.#marks, { state, history: this.#history.length, action }]
+        : [];
     this.#history.push(...events);
     this.#save();
     this.#emit({ view: viewFor(r.success.state, this.seat), events, resync: false });
   }
 
-  #scheduleBot() {
-    if (this.#timer) return;
-    const state = this.#state;
-    if (!state || actingSeat(state) !== other(this.seat)) return;
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
+  get level(): BotLevel {
+    return this.setup.level ?? "steady";
+  }
+
+  /** The bot acts until it is your turn: each move once you have seen the one before. */
+  async #runBot() {
+    const round = ++this.#round;
+    const bot = other(this.seat);
+    let moves = 0;
+    while (this.#state && actingSeat(this.#state) === bot) {
       const s = this.#state;
-      const bot = other(this.seat);
-      if (!s || actingSeat(s) !== bot) return;
-      const legal = legalActions(s, bot);
-      if (legal.length === 0) return;
-      this.#apply(bot, heuristicBot(viewFor(s, bot), legal, s.rng ^ s.turn));
-      this.#scheduleBot();
-    }, BOT_DELAY);
+      const thought = this.#thinker.think(viewFor(s, bot), this.level, s.rng ^ s.turn);
+      await this.#shown;
+      const seen = performance.now();
+      const action = await thought;
+      if (round !== this.#round) return;
+      const breath =
+        action?.type === "endTurn" ? BREATH.end : s.pending ? BREATH.choice : BREATH.move;
+      const wait = breath * quicker(moves++) * settings.pace * (this.#hurried ? 0.3 : 1);
+      await pause(wait - (performance.now() - seen));
+      if (round !== this.#round || !action) return;
+      this.#apply(bot, action);
+    }
+  }
+
+  hurry(on: boolean) {
+    this.#hurried = on;
   }
 
   act(action: Action) {
     this.#apply(this.seat, action);
-    this.#scheduleBot();
+    void this.#runBot();
     return Promise.resolve();
   }
 
-  subscribe(fn: (b: Batch) => void) {
+  get undoable() {
+    return this.#marks.at(-1)?.action ?? null;
+  }
+
+  undo() {
+    const mark = this.#marks.at(-1);
+    if (!mark) return;
+    this.#marks = this.#marks.slice(0, -1);
+    this.#state = mark.state;
+    this.#history = this.#history.slice(0, mark.history);
+    this.#resync();
+  }
+
+  hint() {
+    const s = this.#state;
+    return s && actingSeat(s) === this.seat
+      ? this.#thinker.think(viewFor(s, this.seat), "sharp", s.rng ^ s.turn)
+      : Promise.resolve(null);
+  }
+
+  /** Show the game as it stands, animating nothing. */
+  #resync() {
+    this.error = null;
+    this.#save();
+    const view = this.view;
+    if (view) this.#emit({ view, events: [], resync: true, history: this.#history });
+  }
+
+  subscribe(fn: (b: Batch) => Promise<void> | void) {
     this.#listeners.add(fn);
     const view = this.view;
-    if (view) fn({ view, events: [], resync: true, history: this.#history });
+    if (view) void fn({ view, events: [], resync: true, history: this.#history });
     return () => {
       this.#listeners.delete(fn);
     };
   }
 
   rematch() {
-    if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = null;
     this.#state = this.#fresh();
     this.#history = [];
-    this.#save();
-    const view = this.view;
-    if (view) this.#emit({ view, events: [], resync: true, history: [] });
-    this.#scheduleBot();
+    this.#marks = [];
+    this.#resync();
+    void this.#runBot();
   }
 
+  /** Back to the lobby with the practice choices open. */
+  changeSetup = () => void goto("/?practice");
+
   dispose() {
-    if (this.#timer) clearTimeout(this.#timer);
+    this.#round++;
+    this.#thinker.stop();
     this.#listeners.clear();
   }
 }

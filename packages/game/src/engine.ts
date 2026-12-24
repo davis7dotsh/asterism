@@ -1,7 +1,9 @@
 import { Result } from "effect";
 import { getCard } from "./cards.ts";
+import { OFFERING_GAP, OFFERING_HAND } from "./config.ts";
 import { validateDeck } from "./decks.ts";
 import {
+  type Board,
   cellIndex,
   connections,
   constellations,
@@ -13,6 +15,9 @@ import {
   other,
   pathsFrom,
   reachOf,
+  resonates,
+  soloAllowed,
+  settle,
   slideCells,
   spanOf,
 } from "./geometry.ts";
@@ -22,13 +27,16 @@ import type {
   Action,
   ActionError,
   Amount,
+  CardDef,
   CardId,
+  Cell,
   DeckList,
   CardEffect,
   Frame,
   GameEvent,
   GameState,
   PlayerState,
+  Port,
   Prompt,
   RulesConfig,
   Seat,
@@ -55,6 +63,7 @@ type DPending = {
   current: Frame | null;
   picked: CardId | null;
   prompt: Prompt | null;
+  skipRest?: boolean;
 };
 type Draft = {
   config: RulesConfig;
@@ -139,6 +148,9 @@ export const createGame = (
       flips: 0,
       pathBonus: 0,
       longestPath: 0,
+      offered: false,
+      solos: 0,
+      mulligan: config.mulligan,
     };
   });
   const d: Draft = {
@@ -158,6 +170,7 @@ export const createGame = (
   const ctx: Ctx = { d, ev: [] };
   for (const seat of [0, 1] as const) drawCards(ctx, seat, config.openingHand);
   startTurn(ctx, 0, config.firstPlayerDraws);
+  settle(d.mats);
   return Result.succeed<GameState>(d);
 };
 
@@ -177,6 +190,13 @@ const drawCards = ({ d, ev }: Ctx, seat: Seat, n: number) => {
   return drawn;
 };
 
+/** Draw for an effect: it stops at a full hand. The draw that opens a turn never does. */
+const drawByEffect = (ctx: Ctx, seat: Seat, n: number) => {
+  const { handLimit } = ctx.d.config;
+  const room = handLimit > 0 ? Math.max(0, handLimit - ctx.d.players[seat].hand.length) : n;
+  return drawCards(ctx, seat, Math.min(n, room));
+};
+
 const startTurn = (ctx: Ctx, seat: Seat, draw: boolean) => {
   const { d, ev } = ctx;
   d.active = seat;
@@ -186,6 +206,8 @@ const startTurn = (ctx: Ctx, seat: Seat, draw: boolean) => {
   p.hexPlays = 0;
   p.flips = d.config.flipCost === "free" ? 1 : 0;
   p.pathBonus = 0;
+  p.offered = false;
+  p.solos = 0;
   ev.push({ type: "turnStarted", seat, turn: d.turn });
   if (draw) drawCards(ctx, seat, 1);
 };
@@ -207,10 +229,28 @@ const removeFromMat = (d: Draft, card: CardId) => {
 const emptyCells = (d: Draft, mat: Seat) =>
   d.mats[mat].flatMap((s, i) => (s ? [] : [indexCell(d.config, i)]));
 
-const effectsOf = (slot: Slot) => {
-  const def = getCard(slot.def);
-  return slot.reversed && def.reversed ? def.reversed : def.effects;
-};
+/** What a card does when a path activates it, either way up. */
+export const effectsOfDef = (def: CardDef, reversed: boolean) =>
+  reversed && def.reversed ? def.reversed : def.effects;
+
+/** What a face-up card does when a path activates it. */
+export const effectsOf = (slot: Slot) => effectsOfDef(getCard(slot.def), slot.reversed);
+
+/**
+ * What a card on a path does, with an echo written out as the effects of the card before it.
+ * `first` marks where a copy begins.
+ */
+export const echoedEffects = (
+  slot: Slot,
+  before: Slot | null,
+): ReadonlyArray<{ readonly effect: CardEffect; readonly first: boolean }> =>
+  effectsOf(slot).flatMap((effect): { effect: CardEffect; first: boolean }[] => {
+    if (effect.op !== "echo" || !before) return [{ effect, first: false }];
+    const copied = effectsOf(before).filter((e) => e.op !== "echo");
+    return copied.length === 0
+      ? [{ effect, first: false }]
+      : copied.map((e, i) => ({ effect: e, first: i === 0 }));
+  });
 
 const groupOf = (d: Draft, mat: Seat, card: CardId) =>
   constellations(d, mat).find((c) => c.cards.includes(card));
@@ -227,9 +267,24 @@ const amountOf = (d: Draft, frame: Frame, amount: Amount, mat: Seat) => {
   ).length;
 };
 
-const conditionHolds = (frame: Frame, effect: CardEffect) => {
+/** How many more face-up cards the opponent has than `seat`. */
+const gapInLight = (board: Board, seat: Seat) => {
+  const lit = (mat: Seat) =>
+    board.mats[mat].filter((s) => s?.owner === mat && s.face === "up").length;
+  return lit(other(seat)) - lit(seat);
+};
+
+/** Whether the opponent has more face-up cards than `seat`. */
+export const isBehind = (board: Board, seat: Seat) => gapInLight(board, seat) > 0;
+
+/** "Flip this face down": what a card pays for acting. */
+export const hidesItself = (e: CardEffect) =>
+  e.op === "flip" && e.to === "down" && e.target.pick === "self";
+
+const conditionHolds = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect) => {
   const when = effect.when;
   if (!when) return true;
+  if (when.if === "behind") return isBehind(d, seat);
   if (frame.index < 0) return false;
   if (when.if === "pathPosition") return frame.index + 1 >= when.n;
   if (when.if === "leap") return frame.index > 0 && frame.gap >= when.n;
@@ -252,6 +307,14 @@ const moveCells = (
   index: number,
 ) => (effect.slide ? slideCells(d, mat, index) : emptyCells(d, mat));
 
+/** Whether turning a card around changes anything: where its ports point, or what it does. */
+const turnMatters = (config: RulesConfig, slot: Slot) => {
+  const def = getCard(slot.def);
+  if (def.reversed) return true;
+  const has = (p: Port) => def.ports.includes(p);
+  return config.reversed === "rotate" && (has("N") !== has("S") || has("E") !== has("W"));
+};
+
 /** Whether `op` can do anything to this card. */
 const affects = (d: Draft, seat: Seat, effect: CardEffect, mat: Seat, slot: DSlot) => {
   switch (effect.op) {
@@ -260,7 +323,7 @@ const affects = (d: Draft, seat: Seat, effect: CardEffect, mat: Seat, slot: DSlo
         ? moveCells(d, effect, mat, d.mats[mat].indexOf(slot)).length > 0
         : d.mats[mat].some((s) => s === null);
     case "rotate":
-      return slot.face === "up";
+      return slot.face === "up" && turnMatters(d.config, slot);
     case "flip":
       return effect.to === "down"
         ? slot.face === "up"
@@ -272,6 +335,13 @@ const affects = (d: Draft, seat: Seat, effect: CardEffect, mat: Seat, slot: DSlo
     default:
       return true;
   }
+};
+
+/** Whether `cell` is on the row or column an effect reaches from `at`. Other scopes reach anywhere. */
+export const onLine = (scope: string, at: Cell | null, cell: Cell) => {
+  if (scope !== "row" && scope !== "column" && scope !== "cross") return true;
+  if (!at) return false;
+  return (scope !== "column" && cell.y === at.y) || (scope !== "row" && cell.x === at.x);
 };
 
 const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, target: Target) => {
@@ -289,7 +359,6 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
       target.pick === "all" && target.scope === "constellation"
         ? new Set(mat === seat ? (groupOf(d, mat, frame.source)?.cards ?? []) : [])
         : null;
-    const line = target.pick === "all" && (target.scope === "row" || target.scope === "column");
     for (const [i, slot] of d.mats[mat].entries()) {
       if (!slot) continue;
       const theirs = slot.owner !== seat;
@@ -299,7 +368,7 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
         continue;
       if (scope && !scope.has(slot.id)) continue;
       const cell = indexCell(d.config, i);
-      if (line && (!at || (target.scope === "row" ? cell.y !== at.y : cell.x !== at.x))) continue;
+      if (target.scope && !onLine(target.scope, at, cell)) continue;
       if (target.zone && !inZone(d.config, cell, target.zone)) continue;
       if (target.face && slot.face !== target.face) continue;
       if (target.lesser && getCard(slot.def).type !== "lesser") continue;
@@ -314,18 +383,28 @@ const candidates = (d: Draft, seat: Seat, frame: Frame, effect: CardEffect, targ
   return out;
 };
 
+/** The card of this frame has acted, so what it pays for that, further down the queue, is due. */
+const owe = ({ d }: Ctx, frame: Frame) => {
+  if (!d.pending) return;
+  d.pending.queue = d.pending.queue.map((f) =>
+    f.source === frame.source && hidesItself(f.effect) ? { ...f, owed: true } : f,
+  );
+};
+
 /**
  * The `effect` event for a resolved step. It is inserted at `at` (the event count when the
  * step began), so it reads as the headline before the detail events it caused.
  */
 const emitEffect = (
-  { d, ev }: Ctx,
+  ctx: Ctx,
   seat: Seat,
   frame: Frame,
   targets: ReadonlyArray<CardId>,
   n: number,
   at: number,
-) =>
+) => {
+  const { d, ev } = ctx;
+  if (n > 0) owe(ctx, frame);
   ev.splice(at, 0, {
     type: "effect",
     seat,
@@ -336,8 +415,12 @@ const emitEffect = (
     targets,
     n,
   });
+};
 
-const emitSkip = ({ d, ev }: Ctx, seat: Seat, frame: Frame, reason: SkipReason) =>
+const emitSkip = (ctx: Ctx, seat: Seat, frame: Frame, reason: SkipReason) => {
+  const { d, ev } = ctx;
+  // A hit that only broke a ward still counts as acting.
+  if (reason === "warded") owe(ctx, frame);
   ev.push({
     type: "skipped",
     seat,
@@ -348,6 +431,7 @@ const emitSkip = ({ d, ev }: Ctx, seat: Seat, frame: Frame, reason: SkipReason) 
     reason,
     ...(reason === "condition" && frame.effect.when ? { when: frame.effect.when } : {}),
   });
+};
 
 const reveal = (ctx: Ctx, card: CardId, front: boolean) => {
   const { d } = ctx;
@@ -367,6 +451,27 @@ const reveal = (ctx: Ctx, card: CardId, front: boolean) => {
     d.pending = { seat: found.slot.owner, queue: [], current: null, picked: null, prompt: null };
   if (front) d.pending.queue.unshift(...frames);
   else d.pending.queue.push(...frames);
+};
+
+/** A destroyed card's last effect, for its owner. */
+const mourn = (ctx: Ctx, owner: Seat, card: CardId) => {
+  const { d, ev } = ctx;
+  const def = d.cards[card]!.def;
+  for (const effect of getCard(def).lost ?? []) {
+    if (effect.op !== "draw" || typeof effect.n !== "number") continue;
+    const at = ev.length;
+    const n = drawByEffect(ctx, owner, effect.n);
+    ev.splice(at, 0, {
+      type: "effect",
+      seat: owner,
+      source: card,
+      def,
+      op: effect.op,
+      kind: effect.kind,
+      targets: [],
+      n,
+    });
+  }
 };
 
 /**
@@ -418,6 +523,7 @@ const applyToCard = (ctx: Ctx, seat: Seat, frame: Frame, card: CardId, revealed:
         cell,
         reason: "effect",
       });
+      mourn(ctx, slot.owner, card);
       return true;
     case "bounce":
       removeFromMat(d, card);
@@ -451,9 +557,27 @@ const applyToCard = (ctx: Ctx, seat: Seat, frame: Frame, card: CardId, revealed:
 // Resolution queue
 // ---------------------------------------------------------------------------
 
-const prompt = (d: Draft, frame: Frame, p: Prompt) => {
-  d.pending!.current = frame;
-  d.pending!.prompt = p;
+const prompt = (ctx: Ctx, frame: Frame, p: Prompt) => {
+  const pending = ctx.d.pending!;
+  // Skipping the rest only answers for the player who chose it.
+  if (pending.skipRest && p.seat === pending.seat)
+    return emitSkip(ctx, pending.seat, frame, "declined");
+  pending.current = frame;
+  pending.prompt = p;
+};
+
+/** One entry per definition, by name, so the list says nothing about the order cards lie in. */
+const choices = (d: Draft, ids: ReadonlyArray<CardId>, tag: string | null) => {
+  const byDef = new Map<string, CardId>();
+  for (const id of ids) {
+    const def = d.cards[id]!.def;
+    if (byDef.has(def) || (tag && !getCard(def).tags.some((t) => t === tag))) continue;
+    byDef.set(def, id);
+  }
+  const label = (def: string) => `${getCard(def).name} ${getCard(def).suit ?? ""}`;
+  return [...byDef]
+    .map(([def, id]) => ({ id, def }))
+    .sort((a, b) => label(a.def).localeCompare(label(b.def)));
 };
 
 /** Resolve one frame. May open a prompt instead of finishing. */
@@ -463,11 +587,16 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
   const effect = frame.effect;
   const source = findSlot(d, frame.source);
   if (!source || source.slot.face !== "up") return emitSkip(ctx, seat, frame, "gone");
-  if (!conditionHolds(frame, effect)) return emitSkip(ctx, seat, frame, "condition");
+  if (!conditionHolds(d, seat, frame, effect)) return emitSkip(ctx, seat, frame, "condition");
+  if (hidesItself(effect) && !frame.owed) return emitSkip(ctx, seat, frame, "idle");
+  const { handLimit } = d.config;
+  const full = handLimit > 0 && d.players[seat].hand.length >= handLimit;
+  if (full && (effect.op === "draw" || effect.op === "search" || effect.op === "recover"))
+    return emitSkip(ctx, seat, frame, "handFull");
   const base = { seat, source: frame.source, op: effect.op, kind: effect.kind };
   switch (effect.op) {
     case "draw": {
-      const n = drawCards(ctx, seat, amountOf(d, frame, effect.n, seat));
+      const n = drawByEffect(ctx, seat, amountOf(d, frame, effect.n, seat));
       return emitEffect(ctx, seat, frame, [], n, at);
     }
     case "extraPlay": {
@@ -489,34 +618,33 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
       return emitEffect(ctx, seat, frame, [], n, at);
     }
     case "discard": {
-      const foe = d.players[other(seat)];
-      const n = amountOf(d, frame, effect.n, seat);
-      const gone: CardId[] = [];
-      for (let i = 0; i < n && foe.hand.length > 0; i++) {
-        const [j, rng] = randomInt(d.rng, foe.hand.length);
-        d.rng = rng;
-        const [card] = foe.hand.splice(j, 1);
-        foe.void.push(card!);
-        gone.push(card!);
-        ev.push({ type: "discarded", seat: other(seat), card: card!, def: d.cards[card!]!.def });
-      }
-      if (gone.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
-      return emitEffect(ctx, seat, frame, gone, gone.length, at);
-    }
-    case "search": {
-      const seen = new Set<string>();
-      const options = d.players[seat].deck.flatMap((id) => {
-        const def = d.cards[id]!.def;
-        if (seen.has(def)) return [];
-        if (effect.tag && !getCard(def).tags.includes(effect.tag)) return [];
-        seen.add(def);
-        return [{ id, def }];
+      const victim = other(seat);
+      const { hand } = d.players[victim];
+      if (hand.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      // Several cards are asked for one at a time: the rest waits at the front of the queue.
+      if (effect.n > 1)
+        d.pending!.queue.unshift({ ...frame, effect: { ...effect, n: effect.n - 1 } });
+      return prompt(ctx, frame, {
+        type: "chooseHandCard",
+        ...base,
+        seat: victim,
+        options: [...hand],
       });
-      // Alphabetical, so the prompt says nothing about deck order.
-      const label = (def: string) => `${getCard(def).name} ${getCard(def).suit ?? ""}`;
-      options.sort((a, b) => label(a.def).localeCompare(label(b.def)));
+    }
+    case "recover": {
+      const options = choices(d, d.players[seat].void, null);
       if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
-      return prompt(d, frame, { type: "chooseDeckCard", ...base, options });
+      return prompt(ctx, frame, { type: "chooseDeckCard", ...base, options, from: "void" });
+    }
+    case "echo":
+      // Echoes with something to copy were replaced by it when the path was invoked.
+      return emitSkip(ctx, seat, frame, "noTarget");
+    case "search": {
+      const options = choices(d, d.players[seat].deck, effect.tag);
+      if (options.length === 0 && effect.orDraw)
+        return emitEffect(ctx, seat, frame, [], drawByEffect(ctx, seat, 1), at);
+      if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
+      return prompt(ctx, frame, { type: "chooseDeckCard", ...base, options });
     }
     case "swap": {
       const options = matsFor(seat, effect.side).flatMap((mat) => {
@@ -524,7 +652,7 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
         return ids.length >= 2 ? ids : [];
       });
       if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
-      return prompt(d, frame, { type: "chooseCard", ...base, options });
+      return prompt(ctx, frame, { type: "chooseCard", ...base, options });
     }
     case "move":
     case "rotate":
@@ -536,23 +664,46 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
       const targets = candidates(d, seat, frame, effect, effect.target);
       if (targets.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
       if (effect.target.pick === "one")
-        return prompt(d, frame, { type: "chooseCard", ...base, options: targets });
+        return prompt(ctx, frame, { type: "chooseCard", ...base, options: targets });
       if (effect.op === "move") return emitSkip(ctx, seat, frame, "noTarget");
       const revealed: CardId[] = [];
       const hit = targets.filter((t) => applyToCard(ctx, seat, frame, t, revealed));
       for (const card of [...revealed].reverse()) reveal(ctx, card, true);
+      if (hit.length < targets.length) owe(ctx, frame);
       return emitEffect(ctx, seat, frame, hit, hit.length, at);
     }
   }
 };
 
 const runQueue = (ctx: Ctx) => {
-  const { d } = ctx;
+  const { d, ev } = ctx;
   while (d.pending && !d.pending.prompt) {
     const frame = d.pending.queue.shift();
     if (!frame) {
       d.pending = null;
       break;
+    }
+    if (frame.echoes && findSlot(d, frame.source)?.slot.face === "up")
+      ev.push({
+        type: "echoed",
+        seat: d.pending.seat,
+        card: frame.source,
+        def: d.cards[frame.source]!.def,
+        of: frame.echoes,
+      });
+    if (frame.resonates) {
+      // Only its own repeat is left in the queue. A card that hid itself or left has no echo.
+      const slot = findSlot(d, frame.source)?.slot;
+      if (slot?.face !== "up") {
+        d.pending.queue = [];
+        continue;
+      }
+      ev.push({
+        type: "resonated",
+        seat: d.pending.seat,
+        card: frame.source,
+        def: d.cards[frame.source]!.def,
+      });
     }
     resolveFrame(ctx, d.pending.seat, frame);
   }
@@ -564,17 +715,65 @@ const closePrompt = (d: Draft) => {
   d.pending!.picked = null;
 };
 
+/**
+ * Whoever declines a move, swap, ward or sigil declines its repeats too: an echo or a resonance
+ * asking the same question again is noise. A repeat with nothing left but its own flip goes whole.
+ */
+const declineRepeats = (pending: DPending, frame: Frame) => {
+  const { kind } = frame.effect;
+  if (kind === "harm" || kind === "gain") return;
+  const echo = pending.queue.find((f) => f.echoes === frame.source)?.source;
+  const same = JSON.stringify(frame.effect);
+  // Each repeat is a run of frames whose first one carries the mark.
+  const runs = pending.queue.reduce<Frame[][]>((out, f) => {
+    const last = out[out.length - 1];
+    if (last && last[0]!.source === f.source && !f.echoes && !f.resonates) last.push(f);
+    else out.push([f]);
+    return out;
+  }, []);
+  pending.queue = runs.flatMap((run) => {
+    const { source, echoes, resonates } = run[0]!;
+    if ((!echoes && !resonates) || (source !== frame.source && source !== echo)) return run;
+    const kept = run.filter((f) => JSON.stringify(f.effect) !== same);
+    if (kept.every((f) => hidesItself(f.effect))) return [];
+    return kept.map((f, i) =>
+      i === 0 ? { ...f, ...(echoes ? { echoes } : {}), ...(resonates ? { resonates } : {}) } : f,
+    );
+  });
+};
+
 /** Answer the open prompt. `choice` null means skip. */
-const answer = (ctx: Ctx, seat: Seat, action: Action) => {
+const answer = (ctx: Ctx, by: Seat, action: Action) => {
   const { d, ev } = ctx;
   const at = ev.length;
   const pending = d.pending!;
   const p = pending.prompt!;
   const frame = pending.current!;
   const effect = frame.effect;
+  /** Whose effect this is. Only a forced discard is answered by the other player. */
+  const seat = pending.seat;
 
-  if (action.type === "skip") {
-    if (p.type === "chooseDeckCard") reshuffle(d, seat);
+  if (p.type === "chooseHandCard") {
+    if (action.type === "skipRest" || action.type === "pickCell") return "Choose a card to discard";
+    const { hand } = d.players[by];
+    if (action.type === "pickCard" && !hand.includes(action.card))
+      return "That card is not in your hand";
+    const [card, rng] =
+      action.type === "pickCard"
+        ? [action.card, d.rng]
+        : (([j, next]) => [hand[j]!, next] as const)(randomInt(d.rng, hand.length));
+    d.rng = rng;
+    d.players[by].hand = hand.filter((id) => id !== card);
+    d.players[by].void.push(card);
+    ev.push({ type: "discarded", seat: by, card, def: d.cards[card]!.def });
+    closePrompt(d);
+    return emitEffect(ctx, seat, frame, [card], 1, at);
+  }
+
+  if (action.type === "skip" || action.type === "skipRest") {
+    if (action.type === "skipRest") pending.skipRest = true;
+    if (p.type === "chooseDeckCard" && !p.from) reshuffle(d, seat);
+    declineRepeats(pending, frame);
     closePrompt(d);
     return emitSkip(ctx, seat, frame, "declined");
   }
@@ -604,8 +803,14 @@ const answer = (ctx: Ctx, seat: Seat, action: Action) => {
   if (p.type === "chooseDeckCard") {
     if (!p.options.some((o) => o.id === action.card)) return "That card is not an option";
     const player = d.players[seat];
-    player.deck = player.deck.filter((id) => id !== action.card);
     player.hand.push(action.card);
+    if (p.from === "void") {
+      player.void = player.void.filter((id) => id !== action.card);
+      ev.push({ type: "recovered", seat, card: action.card, def: d.cards[action.card]!.def });
+      closePrompt(d);
+      return emitEffect(ctx, seat, frame, [action.card], 1, at);
+    }
+    player.deck = player.deck.filter((id) => id !== action.card);
     ev.push({ type: "searched", seat, card: action.card, def: d.cards[action.card]!.def });
     reshuffle(d, seat);
     closePrompt(d);
@@ -779,6 +984,11 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
   const p = d.players[seat];
   const reach = reachOf(d.config, group.power, p.pathBonus);
   if (path.length > reach) return fail("PathTooLong", `This constellation reaches ${reach} cards`);
+  if (path.length === 1) {
+    if (!soloAllowed(d.config, p.solos))
+      return fail("SoloUsed", "You have no more single-card invokes this turn");
+    p.solos += 1;
+  }
   for (const id of group.cards) findSlot(d, id)!.slot.spent = true;
   p.pathBonus = 0;
   p.longestPath = Math.max(p.longestPath, path.length);
@@ -797,17 +1007,70 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
     d.config.resolution === "path"
       ? path.map((id, index) => ({ id, index, boost: 0 }))
       : [{ id: path[len - 1]!, index: len - 1, boost: len - 1 }];
-  const queue = resolving.flatMap(({ id, index, boost }) =>
-    effectsOf(findSlot(d, id)!.slot).map((effect): Frame => ({
-      source: id,
+  const queue = resolving.flatMap(({ id, index, boost }) => {
+    const base = { source: id, index, pathLength: len, boost, gap: gapAt(index) };
+    const before = index > 0 ? findSlot(d, path[index - 1]!)!.slot : null;
+    return echoedEffects(findSlot(d, id)!.slot, before).map(({ effect, first }): Frame => ({
+      ...base,
       effect,
-      index,
-      pathLength: len,
-      boost,
-      gap: gapAt(index),
-    })),
-  );
+      ...(first && before ? { echoes: before.id } : {}),
+    }));
+  });
+  if (resonates(d.config, len)) {
+    const echo = queue.filter((f) => f.index === len - 1 && f.effect.kind !== "harm");
+    // Nothing to hear if no clause of it held the first time.
+    if (echo.some((f) => !hidesItself(f.effect) && conditionHolds(d, seat, f, f.effect)))
+      queue.push(...echo.map((f, i) => (i === 0 ? { ...f, resonates: true } : f)));
+  }
   d.pending = { seat, queue, current: null, picked: null, prompt: null };
+  return null;
+};
+
+/** Two cards from hand go under the deck, in random order, for one more play. */
+const offer = (ctx: Ctx, seat: Seat, cards: readonly [CardId, CardId]) => {
+  const { d, ev } = ctx;
+  const p = d.players[seat];
+  if (!canOffer(d, seat))
+    return fail(
+      "NoOffering",
+      `You may offer while the opponent has ${OFFERING_GAP}+ more face-up cards`,
+    );
+  if (cards[0] === cards[1] || !cards.every((c) => p.hand.includes(c)))
+    return fail("NotInHand", "Offer two different cards from your hand");
+  const [under, rng] = shuffle(cards, d.rng);
+  d.rng = rng;
+  p.hand = p.hand.filter((c) => !cards.includes(c));
+  p.deck.push(...under);
+  p.offered = true;
+  p.plays += 1;
+  ev.push({ type: "offered", seat, cards });
+  ev.push({ type: "extraPlay", seat, n: 1 });
+  return null;
+};
+
+/**
+ * Whether `seat` may make their offering: once a turn, with a card left over to play, and only
+ * while the opponent has clearly more face-up cards. It is how a player who has fallen behind, or
+ * had cards turned down, gets back into the game; open to the leader, it only ends games sooner.
+ */
+export const canOffer = (state: GameState | Draft, seat: Seat) => {
+  const p = state.players[seat];
+  if (!state.config.offering || p.offered || p.hand.length < OFFERING_HAND) return false;
+  return gapInLight(state, seat) >= OFFERING_GAP;
+};
+
+/** Shuffle the opening hand back into the deck and draw as many cards. */
+const mulligan = (ctx: Ctx, seat: Seat) => {
+  const { d, ev } = ctx;
+  const p = d.players[seat];
+  if (!p.mulligan) return fail("NoMulligan", "You can only redraw your hand before you act");
+  const n = p.hand.length;
+  const [deck, rng] = shuffle([...p.deck, ...p.hand], d.rng);
+  p.deck = deck;
+  p.hand = [];
+  d.rng = rng;
+  ev.push({ type: "mulliganed", seat, n });
+  drawCards(ctx, seat, n);
   return null;
 };
 
@@ -861,7 +1124,12 @@ export const applyAction = (state: GameState, seat: Seat, action: Action) => {
   const pending = d.pending;
   if (pending?.prompt) {
     if (pending.prompt.seat !== seat) return fail("NotYourTurn", "Waiting on the other player");
-    if (action.type !== "pickCard" && action.type !== "pickCell" && action.type !== "skip")
+    if (
+      action.type !== "pickCard" &&
+      action.type !== "pickCell" &&
+      action.type !== "skip" &&
+      action.type !== "skipRest"
+    )
       return fail("PromptPending", "Answer the open prompt first");
     const problem = answer(ctx, seat, action);
     if (typeof problem === "string") return fail("BadChoice", problem);
@@ -875,18 +1143,25 @@ export const applyAction = (state: GameState, seat: Seat, action: Action) => {
           return flip(ctx, seat, action);
         case "invoke":
           return invoke(ctx, seat, action.path);
+        case "mulligan":
+          return mulligan(ctx, seat);
+        case "offer":
+          return offer(ctx, seat, action.cards);
         case "endTurn":
           endTurn(ctx, seat);
           return null;
         case "pickCard":
         case "pickCell":
         case "skip":
+        case "skipRest":
           return fail("NoPrompt", "There is nothing to answer");
       }
     })();
     if (problem) return problem;
+    d.players[seat].mulligan = false;
   }
   runQueue(ctx);
+  settle(d.mats, state.mats);
   checkWin(ctx);
   return Result.succeed({ state: d as GameState, events: ev });
 };
@@ -902,11 +1177,14 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
     const p = pending.prompt;
     if (p.seat !== seat) return [];
     const skip: Action = { type: "skip" };
+    if (p.type === "chooseHandCard")
+      return [...p.options.map((card): Action => ({ type: "pickCard", card })), skip];
+    const more = pending.queue.length > 0 ? [{ type: "skipRest" } as const] : [];
     if (p.type === "chooseCell")
-      return [...p.options.map((cell): Action => ({ type: "pickCell", cell })), skip];
+      return [...p.options.map((cell): Action => ({ type: "pickCell", cell })), ...more, skip];
     if (p.type === "chooseDeckCard")
-      return [...p.options.map((o): Action => ({ type: "pickCard", card: o.id })), skip];
-    return [...p.options.map((card): Action => ({ type: "pickCard", card })), skip];
+      return [...p.options.map((o): Action => ({ type: "pickCard", card: o.id })), ...more, skip];
+    return [...p.options.map((card): Action => ({ type: "pickCard", card })), ...more, skip];
   }
   if (seat !== state.active) return [];
   const { config } = state;
@@ -923,7 +1201,7 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
     // Empty cells, and cells holding a card the opponent planted here (played over, it is destroyed).
     const free = mine.flatMap((s, i) => (s && s.owner === seat ? [] : [indexCell(config, i)]));
     const cells =
-      free.length === 0 && config.fullMat === "replace"
+      config.fullMat === "replace" && mine.every((s) => s !== null)
         ? mine.map((_, i) => indexCell(config, i))
         : free;
     for (const card of player.hand) {
@@ -939,12 +1217,19 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
       if (slot && slot.face === "down" && slot.owner === seat)
         for (const reversed of [false, true]) out.push({ type: "flip", card: slot.id, reversed });
   const adj = connections(state, seat);
+  const solo = soloAllowed(config, player.solos);
   for (const group of constellations(state, seat)) {
     if (group.spent) continue;
     const reach = reachOf(config, group.power, player.pathBonus);
     for (const start of group.cards)
-      for (const path of pathsFrom(adj, start, reach)) out.push({ type: "invoke", path });
+      for (const path of pathsFrom(adj, start, reach))
+        if (path.length > 1 || solo) out.push({ type: "invoke", path });
   }
+  if (canOffer(state, seat))
+    player.hand.forEach((a, i) => {
+      for (const b of player.hand.slice(i + 1)) out.push({ type: "offer", cards: [a, b] });
+    });
+  if (player.mulligan) out.push({ type: "mulligan" });
   out.push({ type: "endTurn" });
   return out;
 };

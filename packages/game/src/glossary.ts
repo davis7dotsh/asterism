@@ -1,3 +1,4 @@
+import { OFFERING_GAP } from "./config.ts";
 import type { CardDef } from "./schema.ts";
 
 /** One keyword and its one-sentence definition, as the rules engine plays it (v0 defaults). */
@@ -14,7 +15,7 @@ const ENTRIES = [
   ),
   entry(
     "Span",
-    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 7 columns needs at least 7 cards spread across the mat.",
+    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 8 columns needs at least 8 cards spread across the mat.",
     /span/i,
   ),
   entry(
@@ -24,12 +25,12 @@ const ENTRIES = [
   ),
   entry(
     "Invoke",
-    "Once per turn per constellation, trace a path through its connected cards from any start to any end, no card twice, and each card on the path resolves in order.",
+    "Once per turn per constellation, trace a path through its connected cards, no card twice, and each card on it resolves in order; only one path a turn may be a single card.",
     /invoke/i,
   ),
   entry(
     "Path",
-    "The cards you traced when invoking, counted start to end; a path of 3 is three cards.",
+    "The cards you traced when invoking, counted start to end; it is set when you invoke, so a card moved while it resolves still takes its turn.",
     /\bpath\b/i,
   ),
   entry(
@@ -49,7 +50,7 @@ const ENTRIES = [
   ),
   entry(
     "This row, this column",
-    "The row or column this card sits in; on the enemy mat it means the row or column at the same place on theirs.",
+    "The row or column this card sits in; on the enemy mat it means the row or column at the same place on theirs, and where a card names a row and a column, both lines count.",
     /this (row|column)/i,
   ),
   entry(
@@ -64,13 +65,33 @@ const ENTRIES = [
   ),
   entry(
     "Enemy mat play",
-    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their sight lines but stays yours: destroyed, it goes to your void; they may destroy it with their effects or play a card over it.",
+    "An extra play from your hand, face down into an empty cell of your opponent's mat, where it blocks their links but stays yours: destroyed, it goes to your void; they may destroy it with their effects or play a card over it.",
     /on the enemy mat/i,
   ),
   entry(
     "Links through",
-    "While this card is face up, your sight lines pass over your own face-down cards as if those cells were empty.",
+    "While this card is face up, your links pass over your own face-down cards as if those cells were empty.",
     /pass through/i,
+  ),
+  entry(
+    "Behind",
+    "That part only happens while your opponent has more face-up cards than you.",
+    /\bbehind:/i,
+  ),
+  entry(
+    "Repeat",
+    "This card does everything the card before it on the path does, as if this card did it, so if that card turns itself face down, this one turns itself down instead; first on a path it does nothing, and a repeat never copies a repeat.",
+    /\brepeat/i,
+  ),
+  entry(
+    "Resonance",
+    "The last card of a path of 4 or more cards resolves a second time, except effects that harm the enemy; a card that turned itself face down does not.",
+    /resonan/i,
+  ),
+  entry(
+    "Offering",
+    `Once per turn, while your opponent has at least ${OFFERING_GAP} more face-up cards than you, put two cards from your hand under your deck to play one more card.`,
+    /offering/i,
   ),
   entry(
     "Spent",
@@ -84,7 +105,7 @@ const ENTRIES = [
   ),
   entry(
     "Face down",
-    "A face-down card has no ports, power or effect and only blocks sight lines; its owner alone may look at it, and a card that says neither face-up nor face-down can pick either.",
+    "A face-down card has no ports, power or effect and only blocks links; its owner alone may look at it, and a card that says neither face-up nor face-down can pick either.",
     /face[ -](down|up)/i,
   ),
   entry(
@@ -93,18 +114,23 @@ const ENTRIES = [
     /\bflip/i,
   ),
   entry(
+    "Flip this face down",
+    "What a card pays for acting: it turns itself face down after it did something, or after a ward stopped it, but stays up if you skipped its choices or it had nothing to do.",
+    /this (face )?down|and this\./i,
+  ),
+  entry(
     "Reversed",
     "Turned 180°: its ports point the opposite way and it uses its reversed effect if it has one; you choose when you play or flip it, and “reverse” or “turn upright” switches a face-up card.",
     /revers|upright/i,
   ),
   entry(
     "Your cards, enemy cards",
-    "Your cards are the cards on your mat and enemy cards are the cards on your opponent's mat; “any card” means either.",
+    "Enemy cards are your opponent's cards, on either mat, and your cards are your own on your mat; “any card” means either.",
     /\b(your|enemy|any) [\w-]*\s?cards?\b|one of yours/i,
   ),
   entry(
     "Choices",
-    "Every choice is optional, so you may skip any target (“two” means up to two), and effects only offer cards they can actually affect.",
+    "Every choice is optional, so you may skip any target (“two” means up to two), except a discard: skip it and chance picks the card.",
     /\b(one|two|three|another|any|an?) [\w-]*\s?(enemy )?cards?\b/i,
   ),
   entry(
@@ -117,6 +143,11 @@ const ENTRIES = [
     "Search",
     "Look through your deck for a card that matches, put it into your hand, then shuffle your deck.",
     /\bsearch/i,
+  ),
+  entry(
+    "Full hand",
+    "While you hold 8 or more cards, effects stop drawing, searching and taking cards from your void; the card you draw as your turn starts, and cards returned from a mat, still come.",
+    /\bdraw|\bsearch|into your hand/i,
   ),
   entry(
     "Tag",
@@ -139,7 +170,16 @@ const ENTRIES = [
     /\bvoid\b/i,
   ),
   entry("Destroy", "Put a card from a mat into its owner's void.", /destroy/i),
-  entry("Discard", "Your opponent puts a random card from their hand into their void.", /discard/i),
+  entry(
+    "Discard",
+    "Your opponent chooses a card from their hand and puts it into their void.",
+    /discard/i,
+  ),
+  entry(
+    "When destroyed",
+    "Happens for the card's owner when an effect destroys it, whether it was face up or face down.",
+    /when destroyed/i,
+  ),
   entry("Return", "Put a card from a mat back into its owner's hand.", /\breturn/i),
   entry(
     "Ward",

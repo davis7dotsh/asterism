@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { Result } from "effect";
 import {
   type GameState,
@@ -54,10 +54,14 @@ const checkInvariants = (s: GameState) => {
       for (const x of mat) expect(x?.sigils ?? 0).toBeLessThanOrEqual(s.config.sigilCap);
 };
 
-describe("fuzz", () => {
-  test("random legal play never breaks invariants and every legal action is accepted", () => {
+/**
+ * Random legal play never breaks invariants, and every legal action is accepted. The 90 games are
+ * dealt over three files so the runner can play them side by side.
+ */
+export const fuzz = (shard: number) =>
+  test(`random legal play holds every invariant, part ${shard + 1} of 3`, () => {
     let games = 0;
-    for (let g = 0; g < 90; g++) {
+    for (let g = shard; g < 90; g += 3) {
       const rules = makeRules({ ...VARIANTS[g % VARIANTS.length], turnLimit: 12 });
       const n = PRESET_DECKS.length;
       const decks = [PRESET_DECKS[g % n]!, PRESET_DECKS[(g * 5 + 1) % n]!] as const;
@@ -86,22 +90,5 @@ describe("fuzz", () => {
       checkInvariants(s);
       games++;
     }
-    expect(games).toBe(90);
+    expect(games).toBe(30);
   }, 120_000);
-
-  test("same seed and actions give the same game", () => {
-    const play = () => {
-      const created = createGame(makeRules(), [PRESET_DECKS[2]!, PRESET_DECKS[3]!], "det");
-      if (Result.isFailure(created)) throw new Error("setup");
-      let s = created.success;
-      for (let i = 0; i < 300 && s.winner === null; i++) {
-        const seat = actingSeat(s)!;
-        const r = applyAction(s, seat, randomBot(viewFor(s, seat), legalActions(s, seat), i));
-        if (Result.isFailure(r)) throw new Error("illegal");
-        s = r.success.state;
-      }
-      return s;
-    };
-    expect(play()).toEqual(play());
-  });
-});

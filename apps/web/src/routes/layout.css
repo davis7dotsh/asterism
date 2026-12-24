@@ -164,6 +164,10 @@
     Dialog     modal dialog: focus trap, Escape and backdrop close, title, body, actions.
     Nav        the site nav, identical on every page.
     Wordmark   the name in gilt with its star.
+    DeckTile   one deck to choose: a crop of its Great Work's painting, its name and its goal.
+    DeckHero   the chosen deck in the orrery, four of its cards fanned out behind the dial.
+    LazyFace   a card face on a long shelf, drawn when it comes near the window.
+    CardsDialog  a deck's cards to read, with the win condition swap.
     DeckPicker, RulesLine (summary + Change dialog), RulesPicker, PreGame.
   Theme (lib/theme)
     Backdrop   the page sheet (already in the root layout): indigo worked in patches all over,
@@ -171,7 +175,9 @@
                chart. Quietest through the middle and along the top; do not lay small muted
                text over the outer corners without a surface under it.
     Frame      a drawn double border at an exact pixel size, with corner flourishes.
-    Orrery     the lobby's turning orrery.
+    Orrery     the lobby's turning orrery: a window at its heart, room for cards beside it.
+    Table      the plum cloth across the page from here down, with candles at the sides.
+    Candle     one lit candle.
     patterns.ts  CLOTHS (mat cloths), starChart, sigilLattice.
 */
 @import "tailwindcss";

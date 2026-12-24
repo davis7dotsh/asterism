@@ -17,8 +17,9 @@ import { Schema } from "effect";
  * Bumped on every wire-incompatible change. Clients send theirs in `hello` before anything
  * else and compare it with the server's; a mismatch is the `Outdated` room error.
  * 1: before the handshake existed. 2: private decks (`SeatInfo.greatWork`/`deckSize`).
+ * 3: resonance, offerings, redraws, echoes, recovery, chosen discards, the `idle` skip.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** `hello` payload and reply. Never change this shape: every version must be able to read it. */
 export const Hello = Schema.Struct({ protocol: Schema.Int });
@@ -78,7 +79,14 @@ export const RulesOverrides = RulesConfig.mapFields((fields) => ({
   fullMat: Schema.optionalKey(fields.fullMat),
   hexPlay: Schema.optionalKey(fields.hexPlay),
   turnLimit: Schema.optionalKey(fields.turnLimit),
+  // These have a decoding default for old saves. Here a missing key must stay missing, so the
+  // server fills in today's rules.
   sigilCap: Schema.optionalKey(Schema.Int),
+  resonance: Schema.optionalKey(Schema.Int),
+  soloInvokes: Schema.optionalKey(Schema.Int),
+  handLimit: Schema.optionalKey(Schema.Int),
+  mulligan: Schema.optionalKey(Schema.Boolean),
+  offering: Schema.optionalKey(Schema.Boolean),
 }));
 export type RulesOverrides = typeof RulesOverrides.Type;
 

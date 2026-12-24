@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import CardFace from "@asterism/card-art/CardFace.svelte";
-  import { type CardId, constellations, getCard, indexCell, sightlines } from "@asterism/game";
+  import { type CardId, constellations, getCard, indexCell, previewInvoke, sightlines } from "@asterism/game";
   import { OPPOSITE, cellBox, cellCenter, fitMat, portPoint } from "#lib/game/geo.ts";
   import { ratioOf, reversedView, type LookConfig, DEFAULT_LOOK } from "#lib/look.ts";
   import { CLOTHS } from "#lib/theme/patterns.ts";
@@ -55,6 +55,8 @@
     });
   });
   let groups = $derived(constellations(board, 0));
+  /** Resonance: the card that ends the path and resolves twice. */
+  let twice = $derived(path.length > 0 ? (previewInvoke(board, 0, path).find((c) => c.twice)?.card ?? null) : null);
   let pathPts = $derived(path.flatMap((id) => (where.has(id) ? [cellCenter(geo, where.get(id)!)] : [])));
   /** The path, one drawn stroke per jump, with an arrowhead where it shows between the cards. */
   let trace = $derived(
@@ -118,6 +120,7 @@
           state={{ face: slot.face, reversed: slot.reversed, reversedView: reversedView(config) }}
         />
         {#if path.includes(slot.id)}<i class="step">{path.indexOf(slot.id) + 1}</i>{/if}
+        {#if slot.id === twice}<i class="twice">×2</i>{/if}
       </span>
     {/each}
     {#each groups as g (g.cards[0])}
@@ -251,6 +254,23 @@
   }
   .card:nth-of-type(3n) .step {
     background-image: var(--sk-step-3);
+  }
+  .twice {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: -9px;
+    translate: -50% 0;
+    padding: 0 7px;
+    background: var(--px-burnish-gold) #cfa750;
+    border: 1px solid transparent;
+    border-image: var(--px-edge-gilt);
+    border-radius: 3px;
+    color: #1a0f08;
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 17px;
   }
   .badge {
     position: absolute;

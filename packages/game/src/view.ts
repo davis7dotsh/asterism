@@ -1,4 +1,4 @@
-import { constellations, reachOf } from "./geometry.ts";
+import { constellations, reachOf, settle } from "./geometry.ts";
 import { goalProgress } from "./goals.ts";
 import type {
   CardId,
@@ -40,6 +40,9 @@ export const viewFor = (state: GameState, seat: Seat): PlayerView => {
       flips: p.flips,
       pathBonus: p.pathBonus,
       longestPath: p.longestPath,
+      offered: p.offered,
+      solos: p.solos,
+      mulligan: p.mulligan,
       constellations: constellations(state, s).map((c) => ({
         ...c,
         reach: reachOf(state.config, c.power, p.pathBonus),
@@ -77,6 +80,9 @@ export const eventsFor = (events: ReadonlyArray<GameEvent>, seat: Seat): Readonl
         return e.placement === "down" && e.seat !== seat ? { ...e, def: null } : e;
       case "returned":
         return e.face === "down" && e.owner !== seat ? { ...e, def: null } : e;
+      case "offered":
+        // Ids are public once a card has been seen, so they would say which cards went under.
+        return e.seat === seat ? e : { ...e, cards: e.cards.map((_, i) => `?${e.seat}o${i}`) };
       default:
         return e;
     }
@@ -88,6 +94,7 @@ export const eventsFor = (events: ReadonlyArray<GameEvent>, seat: Seat): Readonl
  */
 export const stateFromView = (view: PlayerView, seed = 0): GameState => {
   const me = view.seat;
+  settle(view.mats);
   const cards: Record<CardId, { def: string; owner: Seat }> = {};
   const hidden = (owner: Seat, zone: string, n: number) =>
     Array.from({ length: n }, (_, i) => {
@@ -103,10 +110,11 @@ export const stateFromView = (view: PlayerView, seed = 0): GameState => {
   }
   // An open search shows real deck cards; keep them so answering it works.
   const searchable = view.prompt?.type === "chooseDeckCard" ? view.prompt.options : [];
+  const fromVoid = view.prompt?.type === "chooseDeckCard" && view.prompt.from === "void";
   for (const o of searchable) cards[o.id] = { def: o.def, owner: me };
   const player = (s: Seat): PlayerState => {
     const p = view.players[s];
-    const known = s === me ? searchable.map((o) => o.id) : [];
+    const known = s === me && !fromVoid ? searchable.map((o) => o.id) : [];
     return {
       greatWork: p.greatWork,
       deck: [...known, ...hidden(s, "d", p.deckCount - known.length)],
@@ -117,6 +125,9 @@ export const stateFromView = (view: PlayerView, seed = 0): GameState => {
       flips: p.flips,
       pathBonus: p.pathBonus,
       longestPath: p.longestPath,
+      offered: p.offered,
+      solos: p.solos,
+      mulligan: p.mulligan,
     };
   };
   const r = view.resolving;
@@ -131,7 +142,8 @@ export const stateFromView = (view: PlayerView, seed = 0): GameState => {
     pending:
       r && view.waitingOn !== null
         ? {
-            seat: view.waitingOn,
+            // A forced discard waits on the other player; the effect belongs to the active one.
+            seat: view.active,
             queue: r.queue,
             current: r.current,
             picked: r.picked,

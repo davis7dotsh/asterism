@@ -1,16 +1,68 @@
 import { Result } from "effect";
 import {
   type Action,
+  type CardDef,
   type GameEvent,
   type GameState,
   type RulesConfig,
   type Seat,
   type Slot,
+  CARDS,
   PRESET_DECKS,
+  UNKNOWN_CARD,
   applyAction,
   createGame,
   makeRules,
 } from "../src/index.ts";
+import { all, fx, one, pathPosition, ports, self, tagCount } from "../src/dsl.ts";
+
+/**
+ * Cards for the rules tests, one plain effect each: the real pool is tuned often, and a rules test
+ * should not break because a card now asks for a longer path.
+ */
+const FIXTURES: Record<string, Partial<CardDef>> = {
+  "test.dim": { power: 0 },
+  "test.star": { statics: [{ type: "power", side: "own", n: 1 }] },
+  "test.shade": { statics: [{ type: "power", side: "enemy", n: -1 }] },
+  "test.tally": { ports: ports("NS"), tags: ["moon"], effects: [fx.draw(tagCount("moon"))] },
+  "test.seek": { ports: ports("ES"), effects: [fx.search("moon", { orDraw: true })] },
+  "test.trade": { ports: ports("NESW"), effects: [fx.swap("enemy", { when: pathPosition(2) })] },
+  "test.turn": { ports: ports("SW"), effects: [fx.rotate(one("enemy", { face: "up" }))] },
+  "test.burn": {
+    ports: ports("NESW"),
+    effects: [fx.destroy(one("enemy", { face: "down" }), { when: pathPosition(2) })],
+  },
+  "test.shed": { ports: ports("NE"), effects: [fx.discard(1, { when: pathPosition(2) })] },
+  "test.plant": { ports: ports("NS"), effects: [fx.hexPlay(1, { when: pathPosition(2) })] },
+  "test.wake": {
+    ports: ports("N"),
+    effects: [fx.flip("up", one("own", { face: "down", lesser: true })), fx.draw(1)],
+  },
+  "test.surprise": { ports: ports("W"), effects: [], reveal: [fx.draw(1)] },
+  "test.key": {
+    ports: ports("NS"),
+    effects: [
+      fx.extraPlay(1, { when: pathPosition(2) }),
+      fx.flip("down", self, { when: pathPosition(2) }),
+    ],
+  },
+  "test.hush": {
+    ports: ports("EW"),
+    effects: [
+      fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(2) }),
+      fx.flip("down", self, { when: pathPosition(2) }),
+    ],
+  },
+  "test.salt": { ports: ports("EW"), effects: [fx.ward(all("own", "row"))] },
+  "test.guard": { ports: ports("EW"), effects: [fx.ward(one("own")), fx.draw(1)] },
+  "test.slide": { ports: ports("NS"), effects: [fx.move(one("own"), { slide: true })] },
+  "test.corners": {
+    ports: ports("NESW"),
+    effects: [fx.mark(all("own", "mat", { face: "up", zone: "corner" }), 1), fx.ward(self)],
+  },
+};
+for (const [id, def] of Object.entries(FIXTURES))
+  Object.assign(CARDS, { [id]: { ...UNKNOWN_CARD, id, name: id, power: 1, ...def } });
 
 /** A fresh game between the first two presets, on the small 5×3 mat the rules tests are drawn on. */
 export const newGame = (rules: Partial<RulesConfig> = {}, seed: string | number = 1) => {

@@ -20,7 +20,6 @@
     height,
     row = false,
     compact = false,
-    flies = false,
     onclose,
   }: {
     card: Inspect;
@@ -34,8 +33,6 @@
     row?: boolean;
     /** Phone width: smaller text. */
     compact?: boolean;
-    /** The card is flying in from where it was hovered: the picture waits for it to land. */
-    flies?: boolean;
     onclose: () => void;
   } = $props();
 
@@ -76,7 +73,7 @@
   };
 </script>
 
-<div class={["inspect", { pinned: card.pinned, row, compact, flies }]} style:height="{height}px">
+<div class={["inspect", { pinned: card.pinned, row, compact }]} style:height="{height}px">
   <div class="face" style:width="{width}px">
     <CardFace
       card={def}
@@ -176,25 +173,15 @@
   dl {
     animation-delay: 50ms;
   }
-  .flies .face {
-    animation: land 320ms ease-out both;
-  }
   @keyframes settle {
     from {
       opacity: 0;
       translate: 10px 0;
     }
   }
-  @keyframes land {
-    0%,
-    62% {
-      opacity: 0;
-    }
-  }
   @media (prefers-reduced-motion: reduce) {
     .about,
-    dl,
-    .flies .face {
+    dl {
       animation: none;
     }
   }

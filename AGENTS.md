@@ -16,7 +16,7 @@ A two-player spatial card game prototype. Read [docs/DESIGN.md](docs/DESIGN.md) 
 - `packages/protocol`: RPC group and wire schemas.
 - `packages/card-art`: SVG art and the card face renderer.
 - `apps/server`: realtime server.
-- `apps/web`: SvelteKit client. `/` lobby, `/room/[code]` game, `/lab` Design Lab, `/cards` Library (cards, rules, glossary), `/decks` deck builder.
+- `apps/web`: SvelteKit client. `/` lobby, `/learn` lessons, `/practice` game against a bot, `/room/[code]` game between two players, `/lab` Design Lab, `/cards` Library (cards, rules, glossary), `/decks` deck builder.
 - `tools/play`: headless CLI for agents and humans to play and screenshot games.
 
 ## Code style

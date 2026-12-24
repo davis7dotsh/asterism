@@ -6,11 +6,14 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import CardFace from "@asterism/card-art/CardFace.svelte";
   import { SUIT_COLORS, SUIT_NAMES } from "@asterism/card-art";
   import { CARD_LIST, DECK_SIZE, PRESET_DECKS, Suit, Tag, getCard, type CardDef } from "@asterism/game";
+  import LazyFace from "#lib/ui/LazyFace.svelte";
   import Nav from "#lib/ui/Nav.svelte";
   import Seg from "#lib/ui/Seg.svelte";
+  import DeckTile from "#lib/ui/DeckTile.svelte";
+  import { phraseOf } from "#lib/goals.ts";
+  import { paintingOf } from "#lib/paintings.ts";
   import { GREAT_WORKS, practiceHref } from "#lib/setup.ts";
   import { loadSetup, saveSetup } from "#lib/prefs.ts";
   import {
@@ -24,10 +27,11 @@
   } from "#lib/decks.ts";
   import { sketch } from "#lib/lab/sketch.ts";
   import { loadLook } from "#lib/look.ts";
-  import { at, need } from "#lib/theme/pencil.ts";
+  import { need } from "#lib/theme/pencil.ts";
   import { cap, terms } from "#lib/terms.svelte.ts";
 
   const look = loadLook();
+  const { rules } = loadSetup();
   let decks = $state.raw(loadDecks());
   let currentId = $state<string | null>(page.url.searchParams.get("id") ?? loadDecks()[0]?.id ?? null);
   let current = $derived(decks.find((d) => d.id === currentId) ?? null);
@@ -35,7 +39,7 @@
   let full = $derived((current?.cards.length ?? 0) >= DECK_SIZE);
   let problems = $derived(current ? deckProblems(current) : []);
   let ready = $derived(!!current && problems.length === 0);
-  need("shade", "rows", "blobs", "select");
+  need("shade", "rows", "blobs", "select", "pick");
   sketch("deck");
   // What only one state of the page shows is drawn when that state comes up, for the part that shows it.
   $effect.pre(() => {
@@ -123,10 +127,20 @@
     void goto(practice ? practiceHref({ deck: setup.deck, vs: setup.vs, gw: null, rules: setup.rules }) : "/");
   };
 
+  /** The Great Work under the pointer, else the deck's own: named in the line under them. */
+  let near = $state<string | null>(null);
+  let work = $derived(getCard(near ?? current?.greatWork ?? GREAT_WORKS[0]!.id));
   let list = $derived(current ? current.cards.toSorted(cardOrder).map(getCard) : []);
-  /** Phones: a little smaller, so three suit variants and all six Great Works fit a row. */
+  /** Phones: a little smaller, so three suit variants fit a row. */
   let vw = $state(1280);
   let phone = $derived(vw <= 480);
+  /** As many names to a row as fit with their three suits side by side, the cards then grown to fill it. */
+  let cardW = $derived.by(() => {
+    if (vw <= 820) return phone ? 104 : 118;
+    const row = vw - 64 - 360 - 48 - 24 + 32;
+    const names = Math.max(1, Math.floor(row / (3 * 116 + 24 + 32)));
+    return Math.min(168, Math.floor((row / names - 32 - 24) / 3));
+  });
 </script>
 
 <svelte:head>
@@ -181,12 +195,14 @@
             aria-label={g.name}
             class={["gw", { on: current.greatWork === g.id }]}
             onclick={() => update((d) => ({ ...d, greatWork: g.id }))}
+            onpointerenter={() => (near = g.id)}
+            onpointerleave={() => (near = null)}
           >
-            <CardFace card={g} size="tiny" width={phone ? 46 : 50} />
+            <img src={paintingOf(g.id)} alt="" width="480" height="480" draggable="false" />
           </button>
         {/each}
       </div>
-      <p class="gwline"><b>{getCard(current.greatWork).name}.</b> {getCard(current.greatWork).text}</p>
+      <p class="gwline"><b>{work.name}.</b> {work.text}</p>
 
       <div class="count">
         <span class="n"><b>{current.cards.length}</b> / {DECK_SIZE}</span>
@@ -217,14 +233,15 @@
       <h2 class="ui-h3">Start from</h2>
       <div class="starts">
         {#each PRESET_DECKS as p (p.id)}
-          <button type="button" class="start" style:--px-at={at(p.id)} onclick={() => create(p.id)}>
-            <CardFace card={getCard(p.greatWork)} size="tiny" width={40} />
-            <span>{p.name}</span>
-          </button>
+          <DeckTile
+            id={p.id}
+            name={p.name}
+            greatWork={p.greatWork}
+            note={phraseOf(p.greatWork, rules)}
+            onpick={() => create(p.id)}
+          />
         {/each}
-        <button type="button" class="start empty" onclick={() => create("empty")}>
-          <span>An empty deck</span>
-        </button>
+        <button type="button" class="empty" onclick={() => create("empty")}>An empty deck</button>
       </div>
     {/if}
   </aside>
@@ -275,7 +292,7 @@
                 aria-label="{c.name}{c.suit ? `, ${c.suit}` : ''}"
                 onclick={() => toggle(c)}
               >
-                <CardFace card={c} size="medium" {look} width={phone ? 104 : 118} />
+                <LazyFace card={c} {look} width={cardW} />
                 <span class="mark">{on ? "In deck" : full ? "Full" : "Add"}</span>
               </button>
             {/each}
@@ -290,6 +307,8 @@
 
 <style>
   main {
+    /* The shade under the column reaches past the screen on a phone. */
+    overflow-x: clip;
     display: grid;
     grid-template-columns: 360px minmax(0, 1fr);
     gap: var(--sp-7);
@@ -320,65 +339,34 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
+    --tile-h: 64px;
+    --tile-art: 92px;
+    min-height: 0;
+    overflow-y: auto;
+    /* Room for the drawn edges, which spill past their boxes. */
+    padding: 4px;
+    margin: -4px;
+    scrollbar-width: thin;
+    scrollbar-color: #d8b66a44 transparent;
   }
-  .start {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    min-height: 68px;
-    box-sizing: border-box;
-    padding: 6px 10px 6px 6px;
+  .starts > :global(*) {
+    flex: none;
+  }
+  /* The empty deck: nothing painted in, only a dashed outline. */
+  .empty {
+    min-height: 48px;
+    padding: 0 var(--sp-4);
     font: inherit;
-    font-size: var(--fs-body);
-    font-weight: 500;
+    font-size: 16px;
+    font-weight: 600;
     text-align: left;
     color: var(--ink);
-    background: var(--px-hatch-night) var(--px-at, 0 0) #0c08148c;
-    border: 1px solid transparent;
-    border-image: var(--sk-tile-1);
-    border-radius: var(--radius);
+    border: 0;
+    background: var(--sk-box-dash) center / 100% 100% no-repeat;
     cursor: pointer;
   }
-  /* Each tile's outline is its own drawing. */
-  .start:nth-child(2) {
-    border-image: var(--sk-tile-2);
-  }
-  .start:nth-child(3) {
-    border-image: var(--sk-tile-3);
-  }
-  .start:nth-child(4) {
-    border-image: var(--sk-tile-4);
-  }
-  .start:nth-child(5) {
-    border-image: var(--sk-tile-5);
-  }
-  .start:nth-child(6) {
-    border-image: var(--sk-tile-6);
-  }
-  /* Under the pointer: gold shaded in round the thumbnail, easing off behind the name. */
-  .start::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    background: var(--px-hatch-gold) var(--px-at, 0 0);
-    mask-image: linear-gradient(90deg, #000 44px, #0005 110px, #0002 70%, #0003);
-    opacity: 0;
-  }
-  .start:hover {
-    border-image: var(--px-edge-gold-strong);
-  }
-  .start:hover::before {
-    opacity: 1;
-  }
-  /* The empty deck: nothing shaded in, only a dashed outline. */
-  .start.empty {
-    min-height: 44px;
-    padding-left: var(--sp-3);
-    border-image: none;
-    background: var(--sk-box-dash) center / 100% 100% no-repeat;
+  .empty:hover {
+    color: var(--gold-hi);
   }
   .top {
     display: flex;
@@ -405,33 +393,47 @@
     border-image: var(--sk-rule-b-firm);
   }
   .gws {
-    display: flex;
-    gap: var(--sp-1);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--sp-2);
   }
   .gw {
-    padding: 2px;
-    line-height: 0;
+    height: 52px;
+    padding: 0;
+    overflow: clip;
     border: 1px solid transparent;
+    border-image: var(--px-edge-gold-soft);
     border-radius: var(--radius);
     background: none;
     cursor: pointer;
-    opacity: 0.55;
-    transition: opacity 150ms;
   }
-  .gw:hover {
-    opacity: 0.9;
+  .gw img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 42%;
+    opacity: 0.5;
+    transition:
+      opacity 150ms,
+      transform 300ms;
+  }
+  .gw:hover img,
+  .gw.on img {
+    opacity: 1;
+    transform: scale(1.1);
   }
   /* The chosen one: a firm double line drawn round it. */
   .gw.on {
-    opacity: 1;
-    border-image: var(--px-edge-gold-select);
+    border-image: var(--px-edge-gold-chosen);
   }
   .gwline {
     margin: 0;
     font-size: var(--fs-body);
     line-height: 1.45;
     color: var(--ink);
-    min-height: 2.9em;
+    height: 2.9em;
+    overflow: hidden;
   }
   .gwline b {
     color: var(--gold-hi);
@@ -591,7 +593,9 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 0 var(--sp-3) var(--sp-7) 0;
+    /* The left ports and the glow round a chosen card reach past the card. */
+    padding: 4px var(--sp-3) var(--sp-7) 14px;
+    margin: -4px 0 0 -14px;
     scrollbar-width: thin;
     scrollbar-color: #d8b66a55 transparent;
     display: flex;
@@ -662,7 +666,8 @@
     position: absolute;
     z-index: 1;
     left: 50%;
-    bottom: -10px;
+    /* Hung on the foot of the card, clear of its text. */
+    bottom: -17px;
     translate: -50% 0;
     padding: 3px 10px;
     border-radius: var(--radius);
@@ -692,7 +697,8 @@
     font-size: var(--fs-lead);
     color: var(--ink-soft);
   }
-  @media (max-width: 820px) {
+  /* A narrow window, or a short one such as a phone on its side: one column that scrolls. */
+  @media (max-width: 820px), (max-height: 600px) {
     main {
       /* minmax: the card shelf's rows must never widen the page past the screen. */
       grid-template-columns: minmax(0, 1fr);
@@ -706,7 +712,8 @@
     }
     .shelf {
       flex: none;
-      height: 75vh;
+      /* Never less than a card and its heading. */
+      height: max(75vh, 420px);
       overflow-x: hidden;
       gap: var(--sp-5) var(--sp-4);
     }

@@ -1,16 +1,26 @@
 <!--
-  The one status area: whose turn it is, what you can still do, the choice in progress
-  (placement, flip, invoke, an open prompt) and, on one line under it, the prompt, a hint or
-  the opponent's last move. Three fixed rows; the text changes, the rows never move.
+  The left of the shelf: whose turn it is, what you can still do, the choice in progress
+  (placement, flip, invoke, an open prompt) and, on one line under it, what to do next, why a
+  click did nothing, or what the opponent did. Three fixed rows; the text changes, the rows
+  never move. What to press is in ActionBox.
 -->
 <script lang="ts">
   import { getCard, type Placement } from "@asterism/game";
-  import type { Table } from "#lib/game/table.svelte.ts";
+  import { renderSymbol } from "@asterism/card-art";
+  import { type Table, touch } from "#lib/game/table.svelte.ts";
+  import type { Helm } from "#lib/game/helm.svelte.ts";
   import { KIND_COLOR, OP_LABEL } from "#lib/game/geo.ts";
+  import { SIGNS, raceOf } from "#lib/game/hud.ts";
   import { terms } from "#lib/terms.svelte.ts";
 
-  let { table, width, height, compact = false }: { table: Table; width: number; height: number; compact?: boolean } =
-    $props();
+  let {
+    table,
+    helm,
+    width,
+    height,
+    compact = false,
+    short = false,
+  }: { table: Table; helm: Helm; width: number; height: number; compact?: boolean; short?: boolean } = $props();
 
   let view = $derived(table.shown!);
   let session = $derived(table.session);
@@ -21,9 +31,7 @@
   let prompt = $derived(table.prompt);
   let tally = $derived(table.tally);
   let waiting = $derived(view.waitingOn !== null && view.waitingOn !== seat ? view.waitingOn : null);
-  let mineEmpty = $derived(seat !== null && view.mats[seat].every((s) => s === null));
-  /** Nothing left to play or invoke: ending the turn is the move. */
-  let done = $derived(table.canEndTurn && table.playable.size === 0 && table.invokable.size === 0);
+  let foe = $derived(table.opponent());
 
   const nameOfDef = (def: string | null) => (def ? getCard(def).name : "a hidden card");
   const cardName = (id: string) => {
@@ -33,81 +41,137 @@
   };
   const plural = (n: number, word: string) => `${word}${n === 1 ? "" : "s"}`;
   const turnOf = (name: string) => (name === "You" ? "Your turn" : `${name}’s turn`);
+  let tap = $derived(touch ? "Tap" : "Click");
+
+  /** An invoke of yours is playing out: say how far along it is. */
+  let playing = $derived(table.animating && table.fxPath && helm.step && table.myTurn ? helm.step : null);
+  let keys = $derived(!compact && !touch);
+  /** Nothing of yours to show: what they do gets the room. */
+  let roomy = $derived(winner === null && !prompt && !table.myTurn);
 
   let title = $derived.by(() => {
     if (winner === "draw") return "Drawn";
     if (winner !== null) return winner === seat ? "You win" : `${table.seatName(winner)} wins`;
     if (waiting !== null) return `${table.seatName(waiting)} is choosing`;
-    if (prompt) return "Your choice";
+    if (prompt) return prompt.type === "chooseHandCard" ? "Discard a card" : "Your choice";
+    if (playing) return "Invoking";
+    if (mode.t === "offer") return "Your offering";
     return turnOf(table.seatName(view.active));
   });
   let mine = $derived(winner === null ? table.myTurn || !!prompt : winner === seat);
 
-  type Line = { tone: "plain" | "them" | "hint" | "error"; text: string };
+  type Line = { tone: "plain" | "them" | "hint" | "error" | "danger"; text: string };
+
+  const promptLine = (p: NonNullable<typeof prompt>): string => {
+    if (p.type === "chooseCell") return `Choose a lit cell for ${cardName(p.card)}`;
+    if (p.type === "chooseDeckCard") return `Choose a card from your ${p.from === "void" ? "void" : "deck"}`;
+    if (p.type === "chooseHandCard") return `Choose the card ${cardName(p.source)} takes from you`;
+    const picked = view.resolving?.picked;
+    if (p.op === "swap" && picked) return `Choose a lit card to swap with ${cardName(picked)}`;
+    // What happens to the card you pick, in a few words.
+    const first = view.mats.flat().find((s) => s?.id === p.options[0]);
+    const then: Record<string, string> = {
+      move: ", then its new cell",
+      swap: ", then the one it swaps with",
+      rotate: first?.reversed ? ": it turns upright" : ": it turns reversed",
+      flip: first?.face === "down" ? ": it flips face up" : ": it flips face down",
+      destroy: ": it goes to the void",
+      bounce: ": it goes back to hand",
+      ward: ": it stops one enemy effect",
+      mark: ": it gets a sigil, +1 power",
+    };
+    return `Choose a lit card${then[p.op] ?? ""}`;
+  };
+
+  /** The rules text of the card you hold, on a phone, where the hand is too small to read. */
+  let held = $derived.by(() => {
+    if (!compact || mode.t !== "play") return "";
+    const def = view.hand.find((h) => h.id === mode.card)?.def;
+    if (!def) return "";
+    const c = getCard(def);
+    return `${c.name}: ${mode.placement === "reversed" && c.reversedText ? c.reversedText : c.text}`;
+  });
+
+  let foeRace = $derived(raceOf(view, foe));
+  let myRace = $derived(seat === null ? null : raceOf(view, seat));
+  const steps = (n: number) => (n === 1 ? "one step" : `${n} steps`);
+
   let line = $derived.by((): Line | null => {
+    if (helm.said) return { tone: helm.said.tone === "hint" ? "hint" : "error", text: helm.said.text };
     if (session.error) return { tone: "error", text: session.error };
-    if (winner === "draw") return { tone: "plain", text: "Turn limit reached" };
+    if (winner === "draw") return { tone: "plain", text: "The turn limit was reached" };
     if (winner !== null) return { tone: "plain", text: `${getCard(view.players[winner].greatWork).name} is complete` };
-    if (prompt) {
-      if (prompt.type === "chooseCell") return { tone: "hint", text: `Choose a lit cell: ${cardName(prompt.card)} moves there` };
-      if (prompt.type === "chooseDeckCard") return { tone: "hint", text: "Choose a card from your deck" };
-      const picked = view.resolving?.picked;
-      if (prompt.op === "swap" && picked) return { tone: "hint", text: `Choose a lit card to swap with ${cardName(picked)}` };
-      // What happens to the card you pick, in a few words.
-      const first = view.mats.flat().find((s) => s?.id === prompt.options[0]);
-      const then: Record<string, string> = {
-        move: ", then an empty cell to move it to",
-        swap: ", then the card it swaps with",
-        rotate: first?.reversed ? ": it turns back upright" : ": it turns reversed",
-        flip: first?.face === "down" ? ": it flips face up" : ": it flips face down",
-        destroy: ": it goes to its owner’s void",
-        bounce: ": it goes back to its owner’s hand",
-        ward: ": it blocks the next enemy effect",
-        mark: ": it gets a sigil, +1 power",
-      };
-      const what = then[prompt.op];
-      return { tone: "hint", text: `Choose a lit card${what ?? ""}` };
-    }
-    const said = table.narration;
+    if (prompt) return { tone: "hint", text: promptLine(prompt) };
+    // Only a card you make them give up is chosen by them on your turn.
+    if (waiting !== null && table.myTurn) return { tone: "plain", text: `${table.seatName(waiting)} picks a card to discard` };
+    if (playing) return { tone: "plain", text: playing.index < 0 ? "" : helm.did || cardName(playing.card) };
+    if (mode.t === "offer")
+      return { tone: "hint", text: "Two under your deck, one more play" };
     if (mode.t === "play") {
       const s = table.ghostSummary;
-      if (!s) return { tone: "hint", text: compact ? "Tap a lit cell" : "Click a lit cell, or drag the card there" };
+      if (!s) return { tone: "hint", text: held || (touch ? "Tap a lit cell" : "Click a lit cell, or drag the card there") };
       const breaks = s.lost ? ` · breaks ${s.lost} ${plural(s.lost, "link")}` : "";
       if (s.enemy) return { tone: "plain", text: `Blocker on their mat${breaks}` };
       if (mode.placement === "down") return { tone: "plain", text: `Face-down blocker${breaks}` };
       return {
         tone: "plain",
-        text: `${s.gained ? `+${s.gained} ${plural(s.gained, "link")}` : "No links"}${breaks} · ${terms.constellation} of ${s.size} · power ${s.power}`,
+        text: s.gained
+          ? `+${s.gained} ${plural(s.gained, "link")}${breaks} · ${terms.constellation} of ${s.size} · power ${s.power}`
+          : `Links to nothing${breaks} · power ${s.power}`,
       };
     }
     if (mode.t === "invoke") {
-      const n = mode.path.length;
+      if (helm.soloUsed) return { tone: "error", text: helm.soloUsed };
       const next = table.nextClick;
-      if (!next) return { tone: "hint", text: compact ? "Tap the last card again to invoke" : "Click the next card, or the last card again to invoke" };
-      if (next.t === "invoke") return { tone: "hint", text: `Click: invoke ${n === 1 ? "this card" : `these ${n}`}` };
-      if (next.t === "cut") return { tone: "hint", text: `Click: cut the path back to ${next.n}` };
+      const n = mode.path.length;
+      const g = table.invokeGroup;
+      const resonance = view.config.resonance;
+      if (!next || next.t === "invoke") {
+        if (g && n === g.reach && g.reach < g.cards.length)
+          return { tone: "plain", text: `Power ${g.power} reaches ${g.reach} ${plural(g.reach, "card")}` };
+        if (table.preview.at(-1)?.twice) return { tone: "hint", text: "Resonance: the last card resolves twice" };
+        if (resonance > 0 && n === resonance - 1 && helm.invoke && helm.invoke.most >= resonance)
+          return { tone: "hint", text: "One more card and the last resolves twice" };
+        if (helm.invoke && n === helm.invoke.most)
+          return { tone: "hint", text: `${tap} ${n > 1 ? "the last card" : "it"} again to invoke` };
+        return { tone: "hint", text: `${tap} the next card along its links` };
+      }
+      if (next.t === "cut") return { tone: "hint", text: `${tap} to cut the path back to ${next.n}` };
       if (next.t === "extend")
         return {
           tone: "hint",
-          text: `Click: trace to here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}, W for the next` : ""}`,
+          text: `${tap} to trace here, ${next.n} cards${next.of > 1 ? ` · route ${next.ix + 1} of ${next.of}${keys ? ", W for the next" : ""}` : ""}`,
         };
-      return { tone: "hint", text: "Click: start a new path here" };
+      return { tone: "hint", text: `${tap} to start a new path here` };
     }
     if (mode.t === "flip") {
       const s = view.mats[seat ?? 0].find((x) => x?.id === mode.card);
       return { tone: "plain", text: `Flip ${nameOfDef(s?.def ?? null)} face up` };
     }
-    if (table.outOfMoves && !table.animating) return { tone: "plain", text: "No moves left · ending your turn" };
     if (seat !== null && table.myTurn) {
-      if (mineEmpty && table.playable.size > 0) return { tone: "hint", text: "Drag a card from your hand onto your mat" };
-      if (tally.ready > 0 && me?.plays === 0 && tally.invoked === 0)
-        return { tone: "hint", text: `${compact ? "Tap" : "Click"} a glowing card to invoke its ${terms.constellation}` };
+      if (foeRace.close)
+        return { tone: "danger", text: `${table.seatName(foe)} is ${steps(foeRace.left)} from winning` };
+      if (helm.ending) return { tone: "plain", text: "Nothing left to do" };
+      if (myRace?.close)
+        return { tone: "danger", text: `You are ${steps(myRace.left)} from winning` };
+      // Their turn as it was, until your first move; then what to do next.
+      const news = table.recap.findLast((l) => l.t === "mine") ?? table.recap.findLast((l) => l.t === "move");
+      if (news) return { tone: "them", text: news.text };
+      const next = table.advice;
+      if (!next) return null;
+      return { tone: "hint", text: next.t === "redraw" ? `${tap} a card, then a lit cell` : next.text };
     }
-    // On your turn the opponent's whole turn is recapped above the dock instead.
-    if (said && (seat === null || said.seat !== seat) && !(table.myTurn && table.recap.length)) return { tone: "them", text: said.text };
-    if (seat !== null && !table.myTurn && waiting === null) return { tone: "plain", text: `${table.seatName(view.active)} is thinking…` };
+    // Their turn: what they are doing, as it happens.
+    const said = table.narration;
+    if (said && said.seat === view.active && said.seat !== seat) return { tone: "them", text: said.text };
+    if (waiting === null) return { tone: "plain", text: `${table.seatName(view.active)} is thinking…` };
     return null;
   });
+
+  let recap = $derived(table.myTurn && mode.t === "idle" && !prompt && !playing ? table.recap : []);
+  let open = $state(false);
+  /** The cards a line of theirs names, lit on the board while you point at it. */
+  const point = (cards: ReadonlyArray<string>) => (table.fresh = new Set(cards));
 
   const PLACEMENTS: ReadonlyArray<[Placement, string, string]> = [
     ["upright", "Upright", ""],
@@ -116,51 +180,68 @@
   ];
 </script>
 
-<div class={["dock", { compact }]} style:width="{width}px" style:height="{height}px">
+<div
+  class={["dock", { compact, short, roomy }]}
+  style:width="{width}px"
+  style:height="{height}px"
+  style:--k={prompt ? KIND_COLOR[prompt.kind] : null}
+>
   <div class="top">
     <p class={["title", { mine, won: winner !== null && winner === seat }]} role="status">{title}</p>
-    {#if seat !== null && winner === null}
+    {#if recap.length > 1 || (recap.length === 1 && line?.tone === "danger")}
+      <!-- Everything they did, over the foot of the mats for as long as you look at it. -->
+      <div
+        class="their"
+        role="presentation"
+        onpointerenter={(e) => e.pointerType !== "touch" && (open = true)}
+        onpointerleave={(e) => {
+          if (e.pointerType !== "touch") open = false;
+          point([]);
+        }}
+      >
+        <button type="button" class="handle" aria-expanded={open} onclick={() => (open = !open)}>Their turn</button>
+        {#if open}
+          <ul class="recap">
+            {#each recap as l, i (i)}
+              <li class={l.t} onpointerenter={() => point(l.cards)}>{l.text}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+    {#if helm.hints && seat !== null && winner === null}
       <button
         type="button"
-        class={["ui-btn", "end", { "ui-primary": done }]}
-        disabled={!table.canEndTurn}
-        onclick={() => table.endTurn()}
-      >End turn <kbd>E</kbd></button>
+        class={["tip", { off: !helm.canHint && !table.hinting, busy: table.hinting }]}
+        disabled={!helm.canHint}
+        title="Show me a move (H)"
+        onclick={() => void helm.hint()}
+      >
+        <svg viewBox="0 0 22 22" aria-hidden="true"><path d={SIGNS.hint.d} /><path d={SIGNS.hint.again} class="again" /></svg>Hint
+      </button>
     {/if}
   </div>
 
   <div class="mid">
     {#if winner !== null}
-      {#if seat !== null}
-        <button type="button" class="ui-btn ui-primary" disabled={session.rematchPending} onclick={() => session.rematch()}>
-          {session.rematchPending ? "Waiting for them…" : "Rematch"}
-        </button>
-        {#if session.changeSetup}
-          <button type="button" class="ui-btn" onclick={() => session.changeSetup?.()}>Change deck or rules</button>
-        {/if}
-      {/if}
       <a href="/" class="ui-btn">Leave</a>
+      <button type="button" class="ui-btn" onclick={() => (table.finale = true)}>Result</button>
     {:else if prompt}
       <span class="what">
-        <i class="dot" style:--k={KIND_COLOR[prompt.kind]}></i>
-        <b>{OP_LABEL[prompt.op] ?? prompt.op}</b>
+        <i class="kind">{@html renderSymbol(prompt.kind, { size: 20, color: KIND_COLOR[prompt.kind] })}</i>
+        <b>{prompt.type === "chooseHandCard" ? "Discard" : (OP_LABEL[prompt.op] ?? prompt.op)}</b>
         <span class="from">{cardName(prompt.source)}</span>
       </span>
-      {#if prompt.type !== "chooseDeckCard"}
-        <button type="button" class="ui-btn push" onclick={() => table.act({ type: "skip" })}>Skip <kbd>S</kbd></button>
-      {/if}
+    {:else if playing}
+      <span class="what"><b>{Math.max(1, playing.index + 1)} of {playing.of}</b><span class="from">{cardName(playing.card)}</span></span>
     {:else if waiting !== null}
       <!-- Their choice: nothing of yours to show. -->
     {:else if mode.t === "invoke"}
-      {@const g = table.invokeGroup}
-      {@const n = mode.path.length}
       <span class="what">
-        <b>Invoke</b>
-        {#if g}<span class="from" title="Power {g.power}">{n} of {g.reach}</span>{/if}
+        <b>{mode.path.length} {plural(mode.path.length, "card")}</b>
+        {#if table.invokeGroup}<span class="from">of {helm.invoke?.most ?? 1} it can reach</span>{/if}
       </span>
-      <button type="button" class="ui-btn push" disabled={n < 2} onclick={() => table.undoStep()}>Undo <kbd>Z</kbd></button>
-      <button type="button" class="ui-btn" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
-      <button type="button" class="ui-btn ui-primary go" onclick={() => table.confirm()}>Invoke {n} <kbd>R</kbd></button>
+      <button type="button" class="ui-btn push" disabled={mode.path.length < 2} onclick={() => table.undoStep()}>Undo{#if keys}<kbd>Z</kbd>{/if}</button>
     {:else if mode.t === "play"}
       <div class="seg" role="radiogroup" aria-label="Placement">
         {#each PLACEMENTS as [p, label, key] (p)}
@@ -171,46 +252,42 @@
             class={{ on: mode.placement === p }}
             disabled={!table.placements.has(p)}
             onclick={() => table.setPlacement(p)}
-          >{label}{#if key && !compact}<kbd>{key}</kbd>{/if}</button>
+          >{label}{#if key && keys}<kbd>{key}</kbd>{/if}</button>
         {/each}
       </div>
     {:else if mode.t === "flip"}
       <div class="seg" role="radiogroup" aria-label="Flip to">
         <button type="button" role="radio" aria-checked={!mode.reversed} class={{ on: !mode.reversed }} onclick={() => table.setPlacement("upright")}>Upright</button>
-        <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if !compact}<kbd>R</kbd>{/if}</button>
+        <button type="button" role="radio" aria-checked={mode.reversed} class={{ on: mode.reversed }} onclick={() => table.setPlacement("reversed")}>Reversed{#if keys}<kbd>R</kbd>{/if}</button>
       </div>
-      <button type="button" class="ui-btn push" onclick={() => table.cancel()}>Cancel <kbd>Q</kbd></button>
-      <button type="button" class="ui-btn ui-primary" onclick={() => table.confirm()}>Flip <kbd>F</kbd></button>
     {:else if me && table.myTurn}
-      <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")} left</span>
-      <span class={["count", { zero: tally.ready === 0 }]}>
-        <b>{tally.ready}</b>{plural(tally.ready, terms.constellation)} ready{#if tally.invoked > 0 && me.pathBonus === 0}<span class="of">· {tally.invoked} invoked</span>{/if}
-      </span>
+      <span class={["count", { zero: me.plays === 0 }]}><b>{me.plays}</b>{plural(me.plays, "play")}</span>
+      <span class={["count", { zero: tally.ready === 0 }]}><b>{tally.ready}</b>to invoke</span>
       {#if view.config.flipCost === "free"}
         <span class={["count", { zero: me.flips === 0 }]}><b>{me.flips}</b>{plural(me.flips, "flip")}</span>
       {/if}
       {#if me.pathBonus > 0}<span class="count"><b>+{me.pathBonus}</b>path</span>{/if}
-      {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto their mat</span>{/if}
-    {:else if seat === null}
-      <button type="button" class="ui-btn" onclick={() => table.switchSide()}>Watch from {table.seatName(table.opponent())}'s side</button>
+      {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto theirs</span>{/if}
+      {#if table.canUndo}
+        <button type="button" class="ui-btn push" onclick={() => table.undoStep()}>Undo{#if keys}<kbd>Z</kbd>{/if}</button>
+      {/if}
     {/if}
   </div>
 
-  <p class={["line", line?.tone]} aria-live="polite">
-    {#if line}
-      {#if line.tone === "them"}<i class="eye"></i>{/if}<span>{line.text}</span>
-    {/if}
-  </p>
+  <div class={["line", line?.tone]}>
+    {#if line?.tone === "them"}<i class="eye"></i>{/if}
+    <p aria-live="polite">{line?.text ?? ""}</p>
+  </div>
 </div>
 
 <style>
   .dock {
+    position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-rows: 40px 36px 1fr;
+    grid-template-rows: 40px 34px 24px;
     row-gap: 3px;
-    padding: 0 6px;
-    overflow: hidden;
+    padding: 0 4px;
     color: var(--ink);
   }
   .top,
@@ -219,15 +296,12 @@
     align-items: center;
     min-width: 0;
   }
-  .top {
-    gap: 16px;
-  }
   .title {
     margin: 0;
     flex: 1;
     min-width: 0;
     font-family: var(--font-serif);
-    font-size: 38px;
+    font-size: 36px;
     line-height: 40px;
     font-weight: 600;
     color: var(--ink-dim);
@@ -241,26 +315,63 @@
   .title.won {
     color: var(--gold-hi);
   }
-  .end {
+  .tip {
     flex: none;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    position: relative;
+    padding: 5px 6px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--ink-soft);
+    background: none;
+    border: 0;
+    border-radius: var(--radius);
+    cursor: pointer;
   }
-  /* Same box whether it is the gold primary or the quiet button: becoming the move never shifts it. */
+  .tip svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: var(--gold);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tip.busy svg {
+    animation: think 1.6s linear infinite;
+  }
+  @keyframes think {
+    to {
+      rotate: 1turn;
+    }
+  }
+  .tip:hover:not(:disabled) {
+    color: #fff;
+    background: var(--px-hatch-gold-light);
+  }
+  /* Not now: it keeps its place, quietly. */
+  .tip.off {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .again {
+    stroke-width: 0.8;
+    opacity: 0.5;
+  }
   .dock :global(.ui-btn) {
-    padding: 7px 14px;
+    padding: 6px 13px;
     white-space: nowrap;
     text-decoration: none;
     font-variant-numeric: tabular-nums;
-  }
-  .dock .end {
-    font-size: 17px;
-    padding: 8px 18px;
   }
   kbd {
     font: inherit;
     font-size: 13px;
     font-weight: 500;
     opacity: 0.6;
-    margin-left: 2px;
+    margin-left: 6px;
   }
   .mid {
     gap: 10px;
@@ -272,8 +383,8 @@
   .count {
     display: inline-flex;
     align-items: baseline;
-    gap: 7px;
-    margin-right: 14px;
+    gap: 6px;
+    margin-right: 12px;
     font-size: 16px;
     color: var(--ink);
   }
@@ -286,37 +397,31 @@
   }
   .count.zero,
   .count.zero b {
-    color: var(--ink-dim);
-  }
-  .of {
-    color: var(--ink-soft);
+    color: #8f8570;
   }
   .what {
     display: inline-flex;
     align-items: baseline;
-    gap: 10px;
+    gap: 9px;
     min-width: 0;
     font-size: 16px;
   }
   .what b {
     font-size: 20px;
     font-weight: 600;
-    color: #fff;
+    color: var(--k, #fff);
   }
   .from {
     color: var(--ink-soft);
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* The effect's kind: a dot coloured in by hand. */
-  .dot {
+  .kind {
     flex: none;
     align-self: center;
-    width: 13px;
-    height: 13px;
-    margin: -1px;
-    background: var(--k);
-    mask: var(--tx-blob) center / contain no-repeat;
+    display: block;
+    width: 20px;
+    height: 20px;
   }
   /* The same drawn control as the kit's Seg: a pencilled box, ruled between its cells, the chosen one burnished gold. */
   .seg {
@@ -336,7 +441,7 @@
     color: var(--ink);
     background: transparent;
     border: 0;
-    padding: 7px 14px;
+    padding: 6px 13px;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -376,20 +481,40 @@
     opacity: 0.45;
   }
   .line {
-    margin: 0;
     display: flex;
     align-items: center;
-    gap: 9px;
-    align-self: start;
-    height: 24px;
+    gap: 8px;
     min-width: 0;
-    font-size: 16px;
+    font-size: 15px;
     color: var(--ink-soft);
-    white-space: nowrap;
   }
-  .line span {
+  .line p {
+    margin: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* Two rows for what they do: how such a sentence ends is what matters. */
+  .roomy .mid {
+    display: none;
+  }
+  .roomy .line {
+    grid-row: 2 / 4;
+    align-self: end;
+    align-items: flex-start;
+  }
+  .roomy .line p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    line-height: 20px;
+  }
+  .roomy .eye {
+    margin-top: 4px;
   }
   .line.hint {
     color: #cfe4ff;
@@ -400,27 +525,102 @@
   .line.error {
     color: var(--bad);
   }
+  .line.danger {
+    color: #ffc46b;
+    font-weight: 600;
+  }
   .eye {
     flex: none;
     width: 12px;
     height: 12px;
-    margin: 0 -2px;
+    margin: 0 -2px 0 0;
+    background: #e0857a;
+    mask: var(--tx-lozenge) center / contain no-repeat;
+  }
+  /* Holds the slip as well as its handle, so the pointer can go from one to the other. */
+  .their {
+    flex: none;
+    margin-right: 6px;
+  }
+  .handle {
+    flex: none;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    color: #f0c2b8;
+    background: var(--px-underline-gold-soft) 0 100% / auto 6px repeat-x;
+    border: 0;
+    padding: 1px 0 2px;
+    cursor: help;
+    position: relative;
+  }
+  /* A finger needs more than the words. */
+  .handle::after,
+  .tip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+  /* What they did, on a scrap of their own oxblood paper. */
+  .recap {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 2px);
+    z-index: 40;
+    margin: 0;
+    padding: 9px 16px 9px 13px;
+    list-style: none;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: #f6ded6;
+    background: var(--px-tooth), var(--tx-paper-oxblood), #1c0a12;
+    border: 1px solid transparent;
+    border-image: var(--tx-edge-salmon);
+    border-radius: var(--radius);
+    animation: recap 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes recap {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+  .recap li {
+    padding-left: 17px;
+    position: relative;
+    white-space: nowrap;
+  }
+  .recap .score,
+  .recap .more {
+    color: #ffd9a0;
+  }
+  .recap li:hover {
+    color: #fff;
+  }
+  .recap li::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: calc(0.7em - 5px);
+    width: 11px;
+    height: 11px;
     background: #e0857a;
     mask: var(--tx-lozenge) center / contain no-repeat;
   }
 
+  /* On a tall window the main button takes the right end of the first two rows; the line below has two lines to itself. */
   .compact {
-    grid-template-rows: 34px 36px 1fr;
-    row-gap: 3px;
-    padding: 2px 2px 0;
+    grid-template-rows: 40px 40px 38px;
+    row-gap: 4px;
+    padding: 0 2px;
+  }
+  .compact .top,
+  .compact .mid {
+    margin-right: 140px;
   }
   .compact .title {
     font-size: 27px;
-    line-height: 34px;
-  }
-  .compact .end {
-    font-size: 15px;
-    padding: 6px 12px;
   }
   .compact .mid {
     gap: 6px;
@@ -433,15 +633,42 @@
   .compact .count b {
     font-size: 20px;
   }
-  .compact .of {
-    display: none;
+  .compact .what {
+    font-size: 14px;
   }
-  .compact .what,
+  .compact .what b {
+    font-size: 17px;
+  }
   .compact .line {
     font-size: 14px;
+    line-height: 19px;
+    align-items: flex-start;
+  }
+  .compact .line p {
+    white-space: normal;
+    line-height: 19px;
+    max-height: 38px;
+  }
+  .compact .eye {
+    margin-top: 4px;
   }
   .compact .seg button {
-    padding: 7px 9px;
-    font-size: 14px;
+    padding: 10px 7px;
+    font-size: 13.5px;
+  }
+  /* A phone on its side: less height, fingers as large. */
+  .short {
+    grid-template-rows: 30px 40px 22px;
+    row-gap: 2px;
+  }
+  .short .title {
+    font-size: 27px;
+    line-height: 30px;
+  }
+  .short .seg button {
+    padding: 10px 10px;
+  }
+  .short .mid :global(.ui-btn) {
+    padding: 9px 13px;
   }
 </style>

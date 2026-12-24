@@ -39,7 +39,7 @@
 <style>
   .seg {
     display: grid;
-    /* A parent may set `--seg-cols: minmax(0, 1fr)` for equal cells. */
+    /* A parent may set `--seg-cols: minmax(0, 1fr)` for equal cells, `--seg-pad` and `--seg-wrap: normal` for tight ones. */
     grid-auto-columns: var(--seg-cols, auto);
     grid-auto-flow: column;
     border: 1px solid transparent;
@@ -58,9 +58,9 @@
     color: var(--ink);
     background: transparent;
     border: 0;
-    padding: 9px 12px;
+    padding: 9px var(--seg-pad, 12px);
     cursor: pointer;
-    white-space: nowrap;
+    white-space: var(--seg-wrap, nowrap);
     overflow: hidden;
     text-overflow: ellipsis;
   }

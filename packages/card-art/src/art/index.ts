@@ -41,6 +41,12 @@ import { buriedRoad } from "./buried-road.ts";
 import { cornerKeeper } from "./corner-keeper.ts";
 import { unbrokenHorizon } from "./unbroken-horizon.ts";
 import { fourWinds } from "./four-winds.ts";
+import { driftwood } from "./driftwood.ts";
+import { cinderVow } from "./cinder-vow.ts";
+import { emptyChair } from "./empty-chair.ts";
+import { sickle } from "./sickle.ts";
+import { ferryman } from "./ferryman.ts";
+import { eclipse } from "./eclipse.ts";
 import type { ArtPiece } from "./types.ts";
 import { wick } from "./wick.ts";
 
@@ -92,6 +98,12 @@ export const ART: Readonly<Record<string, ArtPiece>> = {
   "corner-keeper": cornerKeeper,
   "unbroken-horizon": unbrokenHorizon,
   "four-winds": fourWinds,
+  driftwood,
+  "cinder-vow": cinderVow,
+  "empty-chair": emptyChair,
+  sickle,
+  ferryman,
+  eclipse,
 };
 
 /** Every `artId` with art. */

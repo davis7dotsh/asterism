@@ -1,12 +1,22 @@
 <!--
-  How to play in seven short steps, worded for the rules in play (v0 when none are given).
-  With `diagrams`, each step that needs one gets a small live mat beside it.
+  How to play in short steps, worded for the rules in play (v0 when none are given). With
+  `diagrams`, each step that needs one gets a small live mat beside it, or under it where the
+  column is narrow; the mats are drawn to the width there is.
 -->
 <script lang="ts">
   import CardFace from "@asterism/card-art/CardFace.svelte";
-  import { DEFAULT_RULES, type RulesConfig, getCard, previewInvoke } from "@asterism/game";
+  import {
+    DEFAULT_RULES,
+    OFFERING_GAP,
+    OFFERING_HAND,
+    type RulesConfig,
+    constellations,
+    getCard,
+    previewInvoke,
+    reachOf,
+  } from "@asterism/game";
   import MiniMat from "#lib/lab/MiniMat.svelte";
-  import { demoBoard, pathRow, resolutionRow } from "#lib/lab/boards.ts";
+  import { demoBoard, pathRow, resolutionRow, resonantRow } from "#lib/lab/boards.ts";
   import { sketch } from "#lib/lab/sketch.ts";
   import { cap, terms } from "#lib/terms.svelte.ts";
   import { need } from "#lib/theme/pencil.ts";
@@ -21,12 +31,16 @@
   let r = $derived(rules);
 
   const PATH = ["d0", "d1", "d2"];
-  const W = 440;
+  /** The width a diagram has: measured, so a phone gets the whole mat. */
+  let room = $state(440);
+  let W = $derived(room > 120 ? Math.min(440, room) : 440);
+  const tall = (h: number) => Math.round((W * h) / 440);
 
   let variant = $derived({
     reversed: r.reversed,
     pathLength: r.pathLength,
     resolution: r.resolution,
+    resonance: r.resonance,
   });
   let links = $derived(
     demoBoard(
@@ -49,13 +63,20 @@
         { def: "tidecall.tide", x: 1, y: 0 },
         { def: "dowsing-rod.root", x: 1, y: 1 },
         { def: "chalk-sigil.root", x: 3, y: 0 },
-        { def: "wick.tide", x: 3, y: 1 },
+        { def: "threshold.ember", x: 3, y: 1 },
       ],
       variant,
     ),
   );
+  let powers = $derived(constellations(groups, 0).map((g) => g.power));
   let reach = $derived(pathRow(variant));
+  let steps = $derived(constellations(reach, 0)[0]!.power);
+  let held = $derived(reachOf(reach.config, steps));
   let invoke = $derived(resolutionRow(variant));
+  let long = $derived(resonantRow(variant));
+  const LONG = ["d0", "d1", "d2", "d3"];
+  /** One card for each word that is not explained by a mat. */
+  const WORDS = ["lodestone.root", "empty-chair.veil", "cinder-vow.ember"];
   let turned = $derived(
     demoBoard(
       3,
@@ -72,7 +93,26 @@
   );
 </script>
 
+<!-- Every diagram has the same width, so one of them is measured for all. -->
+{#snippet measured()}<span class="room" bind:clientWidth={room}></span>{/snippet}
+
+<div class="brief">
 <ol class={["steps", { diagrams }]}>
+  <li>
+    <div class="text">
+      <h3>{terms.greatWork}s</h3>
+      <p>
+        Your <b>{terms.greatWork}</b> is how you win, and both are face up from the start. Build toward yours and
+        break theirs.
+        {#if r.turnLimit > 0}If nobody has won after {r.turnLimit} turns each, the game is a draw.{/if}
+      </p>
+    </div>
+    {#if diagrams}
+      <figure class="gw">
+        <CardFace card={getCard("grand-orrery")} size="medium" width={150} />
+      </figure>
+    {/if}
+  </li>
   <li>
     <div class="text">
       <h3>Play a card</h3>
@@ -93,7 +133,8 @@
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={links} width={W} height={150} />
+        {@render measured()}
+        <MiniMat board={links} width={W} height={tall(150)} />
         <figcaption>The first two connect across the gap. The third has no port facing back.</figcaption>
       </figure>
     {/if}
@@ -108,8 +149,8 @@
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={groups} width={W} height={250} />
-        <figcaption>Two {terms.constellation}s, with power 2 and power 1.</figcaption>
+        <MiniMat board={groups} width={W} height={tall(250)} />
+        <figcaption>Two {terms.constellation}s, with power {powers.join(" and power ")}: count the stars, not the cards.</figcaption>
       </figure>
     {/if}
   </li>
@@ -119,15 +160,16 @@
       <p>
         A path runs card to card along connections and never visits a card twice.
         {#if r.pathLength === "jumps"}
-          It makes at most as many jumps as the {terms.constellation}'s power: power 2 reaches 3 cards.
+          Power is how many steps it can take: power 2 reaches 3 cards.
         {:else}
-          It holds at most as many cards as the {terms.constellation}'s power: power 2 reaches 2 cards.
+          Power is how many cards it can hold: power 2 reaches 2 cards.
         {/if}
       </p>
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={reach} path={PATH.slice(0, r.pathLength === "jumps" ? 3 : 2)} width={W} height={150} />
+        <MiniMat board={reach} path={PATH.slice(0, held)} width={W} height={tall(150)} />
+        <figcaption>Power {steps}: {r.pathLength === "jumps" ? `${steps} steps, ` : ""}{held} cards.</figcaption>
       </figure>
     {/if}
   </li>
@@ -135,18 +177,19 @@
     <div class="text">
       <h3>Invoking</h3>
       <p>
-        Before or after playing, <b>invoke</b> each {terms.constellation} once: put your {terms.focus} on a card and trace a path.
+        Before or after playing, <b>invoke</b> each {terms.constellation} once: click a card, then the next ones along its links.
         {#if r.resolution === "path"}
           Every card on the path resolves in order.
         {:else}
           Only the end card resolves, its numbers raised by half the other cards on the path.
         {/if}
         The {terms.constellation} is then <b>spent</b> until your next turn.
+        {#if r.soloInvokes === 1}One path a turn may be a single card; the others need two or more.{/if}
       </p>
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={invoke} path={PATH} width={W} height={150} />
+        <MiniMat board={invoke} path={PATH} width={W} height={tall(150)} />
         <ol class="resolve">
           {#each previewInvoke(invoke, 0, PATH) as c (c.card)}
             <li><i>{c.index + 1}</i><b>{getCard(c.def).name}</b> {getCard(c.def).text}</li>
@@ -155,6 +198,28 @@
       </figure>
     {/if}
   </li>
+  {#if r.resonance > 0 && r.resolution === "path"}
+    <li>
+      <div class="text">
+        <h3>Resonance</h3>
+        <p>
+          The last card of a path of <b>{r.resonance} or more</b> cards resolves a second time, so end a
+          long path on the one you want twice. Effects that harm the enemy do not repeat, nor does a card that
+          turns itself face down.
+        </p>
+      </div>
+      {#if diagrams}
+        <figure>
+          <MiniMat board={long} path={LONG.slice(0, r.pathLength === "jumps" ? 4 : 3)} width={W} height={tall(170)} />
+          <figcaption>
+            {r.resonance === 4 && r.pathLength === "jumps"
+              ? "Wick is 4th, so it draws three cards, twice."
+              : "This path is too short: each card resolves once."}
+          </figcaption>
+        </figure>
+      {/if}
+    </li>
+  {/if}
   <li>
     <div class="text">
       <h3>Reversed and face down</h3>
@@ -168,11 +233,12 @@
         Play it <b>face down</b> and it has no ports, power or effect. It only blocks, until you flip it
         {r.flipCost === "play" ? "in place of your play" : "(one free flip a turn)"}.
         {#if r.hexPlay}You may play face down onto their mat too.{/if}
+        Some cards turn themselves face down once they have done something, and then no longer count as linked.
       </p>
     </div>
     {#if diagrams}
       <figure>
-        <MiniMat board={turned} width={W} height={250} />
+        <MiniMat board={turned} width={W} height={tall(250)} />
         <figcaption>
           Above, a face-down card cuts a link. Below, a reversed card
           {r.reversed === "rotate" ? "now points left" : "keeps its ports"}.
@@ -180,23 +246,51 @@
       </figure>
     {/if}
   </li>
+  {#if r.mulligan || r.offering}
+    <li>
+      <div class="text">
+        <h3>Cards you do not need</h3>
+        <p>
+          {#if r.mulligan}Before you do anything else in the game, you may <b>redraw</b> your whole hand once.{/if}
+          {#if r.offering}Once a turn, while your opponent has at least {OFFERING_GAP} more face-up cards than you, you may make an <b>offering</b>: put two hand cards under your deck to play one more card. You need {OFFERING_HAND} cards in hand.{/if}
+          {#if r.handLimit > 0}While you hold {r.handLimit} cards, effects bring you no more.{/if}
+          When an effect makes you <b>discard</b>, you choose which card goes.
+        </p>
+      </div>
+    </li>
+  {/if}
   <li>
     <div class="text">
-      <h3>{terms.greatWork}s</h3>
-      <p>
-        Your <b>{terms.greatWork}</b> is how you win, and both are face up from the start. Build toward yours and
-        break theirs.
-      </p>
+      <h3>Words to know</h3>
+      <dl>
+        <dt>Repeat</dt>
+        <dd>Do what the card before this one on the path did. First on a path, it does nothing.</dd>
+        <dt>Behind</dt>
+        <dd>Only while they have more face-up cards than you.</dd>
+        <dt>When destroyed</dt>
+        <dd>Happens for you as the card goes to your void, the pile of lost cards.</dd>
+      </dl>
     </div>
     {#if diagrams}
-      <figure class="gw">
-        <CardFace card={getCard("grand-orrery")} size="medium" width={150} />
+      <figure class="faces">
+        {#each WORDS as id (id)}
+          <CardFace card={getCard(id)} size="medium" width={138} />
+        {/each}
       </figure>
     {/if}
   </li>
 </ol>
+</div>
 
 <style>
+  .brief {
+    container-type: inline-size;
+  }
+  .room {
+    display: block;
+    height: 0;
+    margin-bottom: -8px;
+  }
   .steps {
     list-style: none;
     margin: 0;
@@ -238,6 +332,20 @@
     font-weight: 600;
   }
 
+  dl {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.5;
+    color: #efe6d2;
+  }
+  dt {
+    font-weight: 600;
+    color: #f3dfa6;
+  }
+  dd {
+    margin: 0 0 8px;
+  }
+
   /* The Library: roomier, with a diagram column that never moves the text. */
   .diagrams {
     gap: 44px;
@@ -274,8 +382,17 @@
     line-height: 34px;
     margin-bottom: 8px;
   }
-  .diagrams p {
+  .diagrams :is(p, dl) {
     font-size: 17px;
+  }
+  .faces {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .faces :global(svg) {
+    width: 100%;
+    height: auto;
   }
   .diagrams .text {
     padding-right: 24px;
@@ -344,18 +461,33 @@
   .resolve b {
     display: block;
   }
-  @media (max-width: 900px) {
+  @container (max-width: 860px) {
     .diagrams > li {
       grid-template-columns: 34px minmax(0, 1fr);
       row-gap: 14px;
     }
     .diagrams figure {
       grid-column: 2;
-      max-width: 100%;
-      overflow-x: auto;
+      min-width: 0;
+      max-width: 440px;
     }
     .diagrams .text {
       padding-right: 0;
+    }
+  }
+  /* A phone: the diagrams take the whole column, under the number too. */
+  @container (max-width: 480px) {
+    .diagrams > li {
+      column-gap: 6px;
+    }
+    .diagrams h3 {
+      font-size: 26px;
+    }
+    .diagrams :is(p, dl) {
+      font-size: 16px;
+    }
+    .diagrams figure {
+      grid-column: 1 / -1;
     }
   }
 </style>

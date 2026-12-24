@@ -67,6 +67,20 @@ export const deckListOf = (pick: string, greatWork: string | null) =>
 
 export const newDeckId = () => Math.random().toString(36).slice(2, 9);
 
+/** A pick's name, Great Work and cards, playable or not; null when there is no such deck. */
+export const deckOf = (pick: string, greatWork: string | null) => {
+  const id = customId(pick);
+  if (id !== null) return loadDecks().find((d) => d.id === id) ?? null;
+  const preset = PRESET_DECKS.find((d) => d.id === pick);
+  return preset ? { ...preset, greatWork: greatWork ?? preset.greatWork } : null;
+};
+
+/** The cards a deck is known by: its majors, then lesser cards when it has too few. */
+export const showpieces = (cards: ReadonlyArray<string>, n: number) => {
+  const major = (id: string) => CARDS[id]?.type === "major";
+  return [...cards.filter(major), ...cards.filter((id) => !major(id))].slice(0, n);
+};
+
 /** Sort key for a card in a list: majors first, then name, then suit. */
 export const cardOrder = (a: string, b: string) => {
   const x = CARDS[a];
@@ -79,9 +93,11 @@ export const cardOrder = (a: string, b: string) => {
 /** How each preset plays, in one plain sentence. The lobby follows it with the win condition. */
 export const PRESET_PLAYS: Readonly<Record<string, string>> = {
   orrery: "Link everything into one huge constellation, then ward it.",
-  choir: "Build lots of small constellations and flip their big cards face down.",
+  choir: "Build several separate constellations and flip their big cards face down.",
   moonwell: "Search out Moon cards and link them up, hiding some face down until you are ready.",
   unmaking: "Flip their cards face down, then destroy them and burn their hand.",
   vault: "Pile sigils onto a warded core of cards.",
   pilgrim: "Lay one long winding line of cards, then invoke its whole length.",
+  horizon: "Stretch one constellation across the mat, using long links over empty cells.",
+  winds: "Claim the corners early, then link them through the middle.",
 };

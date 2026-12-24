@@ -57,6 +57,8 @@
     inset: 0;
     z-index: 150;
     display: grid;
+    /* minmax: a wide body scrolls or shrinks, it never widens the box past the screen. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: var(--sp-4);
     /* The page behind is worked over in dark pencil. */

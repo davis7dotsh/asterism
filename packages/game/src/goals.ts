@@ -1,4 +1,4 @@
-import { getCard } from "./cards.ts";
+import { getCard, goalText } from "./cards.ts";
 import {
   type BoardWithBonus,
   cellIndex,
@@ -10,7 +10,7 @@ import {
   reachOf,
   spanOf,
 } from "./geometry.ts";
-import type { Goal, Progress, Seat } from "./schema.ts";
+import type { CardId, Goal, Progress, RulesConfig, Seat } from "./schema.ts";
 
 /** What goal progress needs to know. Satisfied by both `GameState` and `PlayerView`-derived data. */
 export type GoalBoard = BoardWithBonus & {
@@ -18,6 +18,7 @@ export type GoalBoard = BoardWithBonus & {
 };
 type GoalPlayer = {
   readonly pathBonus: number;
+  readonly solos: number;
   readonly greatWork: string;
   readonly longestPath: number;
   readonly void: ReadonlyArray<unknown>;
@@ -30,11 +31,12 @@ export const goalOf = (greatWork: string): Goal =>
 /** Longest path any of `seat`'s constellations could be invoked along, ignoring spent. */
 export const potentialPath = (board: GoalBoard, seat: Seat) => {
   const adj = connections(board, seat);
-  let best = 0;
+  let best: ReadonlyArray<CardId> = [];
   for (const c of constellations(board, seat)) {
     const reach = reachOf(board.config, c.power);
-    if (Math.min(reach, c.cards.length) <= best) continue;
-    best = Math.max(best, longestPath(adj, c.cards, reach));
+    if (Math.min(reach, c.cards.length) <= best.length) continue;
+    const path = longestPath(adj, c.cards, reach);
+    if (path.length > best.length) best = path;
   }
   return best;
 };
@@ -60,6 +62,17 @@ export const cornersHeld = (board: GoalBoard, seat: Seat, size: number) => {
   return { any, big, best };
 };
 
+/** Columns The Unbroken Horizon asks for on this mat: a narrower mat asks for every column it has. */
+const columnsNeeded = (config: RulesConfig, n: number) => Math.min(n, config.cols);
+
+/** A Great Work's text on this mat. Only a narrow mat changes one, The Unbroken Horizon's. */
+export const goalTextOn = (config: RulesConfig, greatWork: string) => {
+  const goal = goalOf(greatWork);
+  return goal.type === "constellationColumns"
+    ? goalText({ ...goal, n: columnsNeeded(config, goal.n) })
+    : getCard(greatWork).text;
+};
+
 /** Current measure toward `seat`'s Great Work. */
 export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
   const goal = goalOf(board.players[seat].greatWork);
@@ -69,7 +82,12 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       case "constellationSize":
         return Math.max(0, ...constellations(board, seat).map((c) => c.cards.length));
       case "constellationCount":
-        return constellations(board, seat).filter((c) => c.cards.length >= goal.size).length;
+        // In cards, so a constellation on its way shows: the biggest `n`, each up to `size`.
+        return constellations(board, seat)
+          .map((c) => Math.min(c.cards.length, goal.size))
+          .sort((a, b) => b - a)
+          .slice(0, goal.n)
+          .reduce((sum, held) => sum + held, 0);
       case "constellationTag": {
         const tagged = new Set(
           mat.flatMap((s) => (s && getCard(s.def).tags.includes(goal.tag) ? [s.id] : [])),
@@ -87,15 +105,19 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
         const invoked = board.players[seat].longestPath;
         return invoked >= goal.n
           ? invoked
-          : Math.max(invoked, Math.min(potentialPath(board, seat), goal.n - 1));
+          : Math.max(invoked, Math.min(potentialPath(board, seat).length, goal.n - 1));
       }
       case "sigils":
         return mat.reduce((n, s) => n + (s?.face === "up" ? s.sigils : 0), 0);
-      case "constellationColumns":
+      case "constellationColumns": {
+        // Two things to gather, counted together as for the corners: columns, and cards.
         return Math.max(
           0,
-          ...constellations(board, seat).map((c) => spanOf(board, seat, c.cards).columns),
+          ...constellations(board, seat).map(
+            (c) => spanOf(board, seat, c.cards).columns + Math.min(c.cards.length, goal.size),
+          ),
         );
+      }
       case "corners": {
         // Two things to gather, counted together: corners held, and cards in the constellation
         // that holds them (up to the size asked for).
@@ -103,7 +125,76 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       }
     }
   })();
-  return { current, target: goal.type === "corners" ? goal.n + goal.size : goal.n };
+  const target =
+    goal.type === "corners"
+      ? goal.n + goal.size
+      : goal.type === "constellationColumns"
+        ? columnsNeeded(board.config, goal.n) + goal.size
+        : goal.type === "constellationCount"
+          ? goal.n * goal.size
+          : goal.n;
+  return { current, target };
+};
+
+/**
+ * The cards on `seat`'s mat that count toward their Great Work now, left to right, so they can be
+ * lit one by one. Pilgrim's Road gives the longest path they could walk, in order. The Unmaking
+ * gives none: what counts there lies in a void.
+ */
+export const goalCards = (board: GoalBoard, seat: Seat): ReadonlyArray<CardId> => {
+  const goal = goalOf(board.players[seat].greatWork);
+  const { cols, rows } = board.config;
+  const spots = board.mats[seat].flatMap((slot, i) =>
+    slot ? [{ slot, x: i % cols, y: Math.floor(i / cols) }] : [],
+  );
+  const groups = constellations(board, seat).map((c) => new Set(c.cards));
+  type Spot = (typeof spots)[number];
+  const across = (keep: (s: Spot) => boolean) =>
+    spots
+      .filter(keep)
+      .toSorted((a, b) => a.x - b.x || a.y - b.y)
+      .map((s) => s.slot.id);
+  /** The constellation that scores highest, or no cards. */
+  const best = (score: (cards: ReadonlySet<CardId>) => number) => {
+    const none: ReadonlySet<CardId> = new Set();
+    return groups.reduce((a, b) => (score(b) > (a.size > 0 ? score(a) : 0) ? b : a), none);
+  };
+  const count = (cards: ReadonlySet<CardId>, keep: (s: Spot) => boolean) =>
+    spots.filter((s) => cards.has(s.slot.id) && keep(s)).length;
+  switch (goal.type) {
+    case "constellationSize": {
+      const cards = best((g) => g.size);
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "constellationCount": {
+      const nearest = groups.toSorted((a, b) => b.size - a.size).slice(0, goal.n);
+      const cards = new Set(nearest.flatMap((g) => [...g]));
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "constellationTag": {
+      const tagged = (s: Spot) => getCard(s.slot.def).tags.includes(goal.tag);
+      const cards = best((g) => count(g, tagged));
+      return across((s) => cards.has(s.slot.id) && tagged(s));
+    }
+    case "opponentVoid":
+      return [];
+    case "pathLength":
+      return potentialPath(board, seat);
+    case "sigils":
+      return across((s) => s.slot.face === "up" && s.slot.sigils > 0);
+    case "constellationColumns": {
+      const cards = best(
+        (g) => new Set(spots.filter((s) => g.has(s.slot.id)).map((s) => s.x)).size + g.size / 100,
+      );
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "corners": {
+      const corner = (s: Spot) =>
+        (s.x === 0 || s.x === cols - 1) && (s.y === 0 || s.y === rows - 1);
+      const cards = best((g) => count(g, corner) + Math.min(g.size, goal.size));
+      return across((s) => cards.has(s.slot.id));
+    }
+  }
 };
 
 /** Whether `seat` has achieved their Great Work. */

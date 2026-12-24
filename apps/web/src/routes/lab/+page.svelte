@@ -171,6 +171,8 @@
 
 <style>
   .lab {
+    /* The shade under the index reaches past the screen on a phone. */
+    overflow-x: clip;
     display: grid;
     grid-template-columns: 320px minmax(0, 1fr);
     gap: var(--sp-7);

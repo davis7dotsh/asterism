@@ -8,6 +8,7 @@
 import { appendFileSync, mkdirSync, writeFile, writeFileSync } from "node:fs";
 import type { BrowserContext, Page } from "playwright";
 import { launch } from "./browser.ts";
+import { type Probe, cardSel, handAim, perform, playFriend, probe, spotSel } from "./hands.ts";
 
 const [base = "http://localhost:5281", mode = "game"] = process.argv
   .slice(2)
@@ -106,60 +107,6 @@ const press = async (page: Page, sel: string, hold = 180) => {
   await page.mouse.up();
 };
 
-type Act =
-  | { type: "play"; card: string; cell: { x: number; y: number }; placement: string; mat?: 0 | 1 }
-  | { type: "flip"; card: string; reversed: boolean }
-  | { type: "invoke"; path: string[] }
-  | { type: "pickCard"; card: string }
-  | { type: "pickCell"; cell: { x: number; y: number } }
-  | { type: "skip" }
-  | { type: "endTurn" };
-type Probe = {
-  ready: boolean;
-  version: number;
-  winner: unknown;
-  seat: number;
-  active: number;
-  animating: boolean;
-  prompt: { type: string; mat?: number } | null;
-  hint: Act | null;
-  turn: number;
-};
-
-const probe = (page: Page) =>
-  page.evaluate((): Probe => {
-    const a = Reflect.get(window, "__asterism") as
-      | {
-          table: {
-            shown: {
-              winner: unknown;
-              turn: number;
-              active: number;
-              prompt: Probe["prompt"];
-            } | null;
-            animating: boolean;
-            seat: number | null;
-            legal: unknown[];
-          };
-          hint: () => unknown;
-        }
-      | undefined;
-    const t = a?.table;
-    const room = t ? Reflect.get(Reflect.get(t, "session") ?? {}, "state") : null;
-    const version = typeof room === "object" && room ? Number(Reflect.get(room, "version")) : -1;
-    return {
-      ready: !!t?.shown,
-      version,
-      winner: t?.shown?.winner ?? null,
-      seat: t?.seat ?? -1,
-      active: t?.shown?.active ?? -1,
-      animating: t?.animating ?? false,
-      prompt: t?.shown?.prompt ?? null,
-      hint: t?.shown && t.legal.length ? (a!.hint() as Act) : null,
-      turn: t?.shown?.turn ?? 0,
-    };
-  });
-
 const settled = async (page: Page, version: number) => {
   const ok = await page
     .waitForFunction(
@@ -185,23 +132,6 @@ const calm = (page: Page) =>
       { timeout: 15000 },
     )
     .catch(() => {});
-
-/** The visible part of a fanned hand card. */
-const handAim = (page: Page, id: string) =>
-  page.evaluate((id) => {
-    const els = [...document.querySelectorAll<HTMLElement>("[data-hand]")];
-    const i = els.findIndex((e) => e.dataset.hand === id);
-    if (i < 0) return null;
-    const r = els[i]!.getBoundingClientRect();
-    const next = els[i + 1]?.getBoundingClientRect();
-    const right = next ? Math.min(r.right, next.left) : r.right;
-    const x = next ? (r.left + right) / 2 : (r.left + r.right) / 2;
-    const y = Math.min(r.top + r.height * (next ? 0.5 : 0.3), (r.top + innerHeight) / 2);
-    return { x, y };
-  }, id);
-
-const cardSel = (id: string) => `[data-card="${id}"]`;
-const spotSel = (mat: number, x: number, y: number) => `.cell[data-spot="${mat},${x},${y}"]`;
 
 /** The hero's move, performed slowly enough to follow. */
 const act = async (page: Page, s: Probe, drag: boolean) => {
@@ -250,49 +180,15 @@ const act = async (page: Page, s: Probe, drag: boolean) => {
         await sleep(900);
         return press(page, ".choice-card", 500);
       }
+      if (s.prompt?.type === "chooseHandCard") return press(page, `[data-hand="${a.card}"]`, 300);
       return press(page, cardSel(a.card), 300);
     case "pickCell":
       return press(page, spotSel(s.prompt?.mat ?? s.seat, a.cell.x, a.cell.y), 300);
-    case "skip":
-      return page.getByRole("button", { name: "Skip" }).first().click();
     case "endTurn":
       await sleep(500);
-      return page.keyboard.press("e");
-  }
-};
-
-/** The guest's move, quick and off camera. */
-const reply = async (page: Page, s: Probe) => {
-  const a = s.hint!;
-  const card = (id: string) => page.locator(cardSel(id));
-  const spot = (mat: number, x: number, y: number) => page.locator(spotSel(mat, x, y));
-  switch (a.type) {
-    case "play": {
-      const at = await handAim(page, a.card);
-      if (!at) return;
-      await page.mouse.click(at.x, at.y);
-      if (a.placement === "reversed") await page.keyboard.press("r");
-      if (a.placement === "down") await page.keyboard.press("f");
-      const t = spot(a.mat ?? s.seat, a.cell.x, a.cell.y);
-      await t.hover({ force: true });
-      return t.click({ force: true });
-    }
-    case "flip":
-      await card(a.card).click({ force: true });
-      if (a.reversed) await page.keyboard.press("r");
-      return page.keyboard.press("Enter");
-    case "invoke":
-      for (const id of a.path) await card(id).click({ force: true });
-      return page.keyboard.press("Enter");
-    case "pickCard":
-      if (s.prompt?.type === "chooseDeckCard") return page.locator(".choice-card").first().click();
-      return card(a.card).click({ force: true });
-    case "pickCell":
-      return spot(s.prompt?.mat ?? s.seat, a.cell.x, a.cell.y).click({ force: true });
-    case "skip":
-      return page.getByRole("button", { name: "Skip" }).first().click();
-    case "endTurn":
-      return page.keyboard.press("e");
+      return perform(page, s);
+    default:
+      return perform(page, s);
   }
 };
 
@@ -351,11 +247,6 @@ await a.page.waitForTimeout(1200);
 const stop = await capture(a.ctx, a.page);
 note("lobby");
 await glide(a.page, W * 0.5, H * 0.5, 500);
-const name = a.page.getByLabel("Your name");
-await name.fill("");
-await press(a.page, 'input[aria-label="Your name"], label:has-text("Your name") input', 150);
-await name.pressSequentially(arg("name") ?? "Ada", { delay: 110 });
-await sleep(400);
 const deck = arg("deck");
 if (deck) {
   const btn = a.page.locator("button.deck").filter({ hasText: deck });
@@ -367,6 +258,13 @@ if (deck) {
     await sleep(500);
   }
 }
+await press(a.page, 'button:has-text("Play a friend")', 250);
+await sleep(500);
+const name = a.page.getByLabel("Your name");
+await name.fill("");
+await press(a.page, 'label:has-text("Your name") input', 150);
+await name.pressSequentially(arg("name") ?? "Ada", { delay: 110 });
+await sleep(400);
 const create = a.page.getByRole("button", { name: "Create a room" });
 const cb = (await create.boundingBox())!;
 await glide(a.page, cb.x + cb.width / 2, cb.y + cb.height / 2);
@@ -378,12 +276,8 @@ note("room");
 const code = a.page.url().split("/room/")[1]!.slice(0, 5);
 await sleep(1200);
 
-await b.page.getByLabel("Your name").fill(arg("foe") ?? "Basil");
+await playFriend(b.page, arg("foe") ?? "Basil", arg("vs") ?? "Ash and Salt");
 await b.page.getByLabel("Room code").fill(code.toLowerCase());
-await b.page
-  .locator("button.deck")
-  .filter({ hasText: arg("vs") ?? "Ash and Salt" })
-  .click();
 await b.page.getByRole("button", { name: "Join" }).click();
 await b.page.waitForURL(/\/room\//);
 await b.page.waitForSelector(".code");
@@ -420,7 +314,7 @@ for (let i = 0; i < 4000 && !result; i++) {
     if (!s.hint || s.animating) continue;
     note(k === 0 ? "hero" : "foe", { turn: s.turn, ...s.hint });
     if (k === 0) await act(page, s, drag);
-    else await reply(page, s).catch((e: Error) => console.error("foe", e.message.split("\n")[0]));
+    else await perform(page, s).catch((e: Error) => console.error("foe", e.message.split("\n")[0]));
     acted = true;
     const ok = await settled(page, s.version);
     if (!ok) {

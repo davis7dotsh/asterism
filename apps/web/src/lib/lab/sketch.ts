@@ -17,7 +17,6 @@ import {
   coarse,
   contour,
   disc,
-  edge,
   fringe,
   meter,
   mix,
@@ -295,20 +294,9 @@ export const sketch = onDemand({
       [1, 2].map((s) => disc("#17102a", { seed: 6 + s, ring: "#d6b56a", lit: "#5d4c8c" })),
     ),
   }),
-  // Deck builder before a deck exists: a column of tiles, each outlined afresh and lifted at its own corner, and the empty one.
+  // Deck builder before a deck exists: the outline of the empty one.
   starts: () => ({
-    ...numbered(
-      "--sk-tile",
-      [0, 1, 2, 3, 4, 5].map((i) =>
-        edge("#c9a85c", {
-          pressure: 0.3,
-          seed: 40 + i * 3,
-          span: 130 + i * 23,
-          lift: (i * 3 + 1) % 4,
-        }),
-      ),
-    ),
-    "--sk-box-dash": box("#c9b88c", { w: 360, h: 44, seed: 5, pressure: 0.4, dash: true }),
+    "--sk-box-dash": box("#c9b88c", { w: 360, h: 48, seed: 5, pressure: 0.4, dash: true }),
   }),
   // Deck builder with a deck: the rule under its name, the remove mark, the count's track, the glow round a card that is in.
   deck: () => ({

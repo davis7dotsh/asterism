@@ -45,10 +45,13 @@ describe("hidden information", () => {
             for (const x of mat)
               if (x && hidden.has(x.id)) leak(x.def === null, `${at}: hidden ${x.id} on mat`);
           for (const h of view.hand) leak(!hidden.has(h.id), `${at}: hidden ${h.id} in hand`);
-          // Open searches show the searcher their own deck, nothing else.
+          // Open searches show the searcher their own deck, or their own void to take a card back.
           if (view.prompt?.type === "chooseDeckCard")
             for (const o of view.prompt.options)
-              leak(s.players[seat].deck.includes(o.id), `${at}: search shows ${o.id}`);
+              leak(
+                [...s.players[seat].deck, ...s.players[seat].void].includes(o.id),
+                `${at}: search shows ${o.id}`,
+              );
         }
         const seat = actingSeat(s)!;
         const r = applyAction(

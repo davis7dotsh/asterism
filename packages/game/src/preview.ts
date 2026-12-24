@@ -1,6 +1,7 @@
 import { getCard } from "./cards.ts";
-import { type Board, constellations, gapBetween, locate, spanOf } from "./geometry.ts";
-import type { Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
+import { type Board, constellations, gapBetween, locate, resonates, spanOf } from "./geometry.ts";
+import { echoedEffects, hidesItself, isBehind } from "./engine.ts";
+import type { Condition, Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
 
 const WORDS = ["no", "one", "two", "three"];
 const count = (n: number) => WORDS[n] ?? String(n);
@@ -22,14 +23,14 @@ const whose = (t: Target, showFaceUp = false, faceImplied = false) => {
   const kind = `${t.lesser ? "lesser " : ""}${t.zone ? `${t.zone} ` : ""}`;
   if (t.pick === "all") {
     if (t.scope === "constellation") return "every card in this constellation";
-    if (t.scope === "row" || t.scope === "column") {
+    if (t.scope === "row" || t.scope === "column" || t.scope === "cross") {
       const who =
         t.side === "enemy"
           ? `${face}${kind}enemy card`
           : t.side === "own"
             ? `of your ${face}${kind}cards`
             : `${face}${kind}card`;
-      return `each ${who} in this ${t.scope}`;
+      return `each ${who} in this ${t.scope === "cross" ? "row and column" : t.scope}`;
     }
     if (t.zone && t.side === "own") return `each of your ${face}${kind}cards`;
     if (t.side === "own") return `all your ${face}${kind}cards`;
@@ -37,10 +38,11 @@ const whose = (t: Target, showFaceUp = false, faceImplied = false) => {
     return `every ${face}${kind}card`;
   }
   const tag = t.tag ? `${title(t.tag)} ` : "";
+  const line = t.scope ? ` in this ${t.scope === "cross" ? "row or column" : t.scope}` : "";
   if (t.side === "own")
-    return `${t.excludeSelf ? "another" : "one"} of your ${face}${kind}${tag}cards`;
-  if (t.side === "enemy") return article(`${face}${kind}${tag}enemy card`);
-  return `any ${face}${kind}${tag}card`;
+    return `${t.excludeSelf ? "another" : "one"} of your ${face}${kind}${tag}cards${line}`;
+  if (t.side === "enemy") return `${article(`${face}${kind}${tag}enemy card`)}${line}`;
+  return `any ${face}${kind}${tag}card${line}`;
 };
 
 const amountText = (a: Amount, resolved: number | null, word: string) =>
@@ -69,7 +71,7 @@ export const describeEffect = (e: CardEffect, resolved: number | null = null) =>
     case "draw":
       return `Draw ${amountText(e.n, resolved, "card")}`;
     case "search":
-      return `Search your deck for ${e.tag ? `a ${title(e.tag)}` : "any"} card`;
+      return `Search your deck for ${e.tag ? `a ${title(e.tag)}` : "any"} card${e.orDraw ? ", or draw a card" : ""}`;
     case "extraPlay":
       return `Play ${count(resolved ?? e.n)} more card${(resolved ?? e.n) === 1 ? "" : "s"}`;
     case "extendPath": {
@@ -101,8 +103,12 @@ export const describeEffect = (e: CardEffect, resolved: number | null = null) =>
       return typeof e.n === "object" && e.n.per === "before" && resolved === null
         ? `Put a sigil on ${whose(e.target)} for each card before it on the path`
         : `Put ${amountText(e.n, resolved, "sigil")} on ${whose(e.target)}`;
+    case "recover":
+      return "Take a card from your void into your hand";
+    case "echo":
+      return "Repeat the card before it on the path";
     case "discard":
-      return `Your opponent discards ${plural(resolved ?? e.n, "random hand card")}`;
+      return `Your opponent discards ${plural(resolved ?? e.n, "hand card")}`;
   }
 };
 
@@ -110,8 +116,10 @@ export type EffectPreview = {
   readonly op: CardEffect["op"];
   readonly kind: EffectKind;
   readonly text: string;
-  /** False when its condition fails on this path, so it will be skipped. */
+  /** False when it is sure to do nothing: its condition fails on this path, or there is no room. */
   readonly active: boolean;
+  /** The clause it hangs on, if any (an echo brings the copied card's). */
+  readonly when: Condition | null;
 };
 
 export type CardPreview = {
@@ -119,15 +127,27 @@ export type CardPreview = {
   readonly def: string;
   /** 0-based position on the path. */
   readonly index: number;
+  /** Resonance: this card ends a path long enough to resolve it twice. */
+  readonly twice: boolean;
   readonly effects: ReadonlyArray<EffectPreview>;
 };
+
+/** Effects that ask for a choice, so the player may skip them. */
+const asks = (e: CardEffect) =>
+  e.op === "swap" ||
+  e.op === "search" ||
+  e.op === "recover" ||
+  ("target" in e && e.target.pick === "one");
+
+/** A `GameState` has hands, a `PlayerView` counts them; a bare board has neither. */
+type Held = { readonly hand?: ReadonlyArray<CardId>; readonly handCount?: number };
 
 /**
  * What each card on `path` would do if invoked, in resolution order. Static: targets are
  * not chosen and hidden information is not consulted. Works on a `PlayerView` too.
  */
 export const previewInvoke = (
-  board: Board,
+  board: Board & { readonly players?: readonly [Held, Held] },
   seat: Seat,
   path: ReadonlyArray<CardId>,
 ): ReadonlyArray<CardPreview> => {
@@ -150,37 +170,65 @@ export const previewInvoke = (
       : len > 0
         ? [{ card: path[len - 1]!, index: len - 1, boost: len - 1 }]
         : [];
+  const { sigilCap, handLimit } = board.config;
+  const held = board.players?.[seat].handCount ?? board.players?.[seat].hand?.length;
+  /** Cards effects may still bring into the hand, counted down along the path. */
+  let space = handLimit > 0 && held !== undefined ? Math.max(0, handLimit - held) : Infinity;
   return resolving.map(({ card, index, boost }) => {
     const slot = slotOf(card);
     const def = getCard(slot?.def ?? null);
-    const effects = slot?.reversed && def.reversed ? def.reversed : def.effects;
+    const before = index > 0 ? slotOf(path[index - 1]!) : null;
+    const effects = slot ? echoedEffects(slot, before).map((x) => x.effect) : [];
+    const holds = (when: Condition | undefined) =>
+      !when
+        ? true
+        : when.if === "behind"
+          ? isBehind(board, seat)
+          : when.if === "pathPosition"
+            ? index + 1 >= when.n
+            : when.if === "leap"
+              ? index > 0 && gapAt(index) >= when.n
+              : index === len - 1 && len >= when.n;
+    const amountOf = (amount: Amount) =>
+      typeof amount === "number"
+        ? amount + Math.floor(boost / 2)
+        : amount.per === "before"
+          ? index
+          : amount.per === "columnsSpanned"
+            ? spanOf(board, seat, group?.cards ?? []).columns
+            : amount.per === "rowsSpanned"
+              ? spanOf(board, seat, group?.cards ?? []).rows
+              : tagCount(amount.tag);
+    const steps = effects.map((e) => {
+      const full = "n" in e ? amountOf(e.n) : null;
+      const own = e.op === "mark" && e.target.pick === "self";
+      const most = own && slot && sigilCap > 0 ? sigilCap - slot.sigils : Infinity;
+      const brings = e.op === "draw" || e.op === "search" || e.op === "recover";
+      const n = full === null ? null : Math.min(full, most, e.op === "draw" ? space : Infinity);
+      const active = holds(e.when) && n !== 0 && !(brings && space === 0);
+      if (active && brings) space -= n ?? 1;
+      return { e, active, n: n === 0 ? full : n };
+    });
+    // A card pays for acting by turning itself down: not when nothing else on it can happen.
+    const acts = steps.filter((s) => s.active && !hidesItself(s.e));
+    const skippable = acts.every((s) => asks(s.e));
+    const pays = (s: (typeof steps)[number]) => hidesItself(s.e) && s.active && acts.length > 0;
     return {
       card,
       def: def.id,
       index,
-      effects: effects.map((e) => {
-        const active = !e.when
-          ? true
-          : e.when.if === "pathPosition"
-            ? index + 1 >= e.when.n
-            : e.when.if === "leap"
-              ? index > 0 && gapAt(index) >= e.when.n
-              : index === len - 1 && len >= e.when.n;
-        const amount = "n" in e ? e.n : null;
-        const resolved =
-          amount === null
-            ? null
-            : typeof amount === "number"
-              ? amount + Math.floor(boost / 2)
-              : amount.per === "before"
-                ? index
-                : amount.per === "columnsSpanned"
-                  ? spanOf(board, seat, group?.cards ?? []).columns
-                  : amount.per === "rowsSpanned"
-                    ? spanOf(board, seat, group?.cards ?? []).rows
-                    : tagCount(amount.tag);
-        return { op: e.op, kind: e.kind, text: describeEffect(e, resolved), active };
-      }),
+      twice:
+        index === len - 1 &&
+        resonates(board.config, len) &&
+        acts.some((s) => s.e.kind !== "harm") &&
+        !steps.some(pays),
+      effects: steps.map((s) => ({
+        op: s.e.op,
+        kind: s.e.kind,
+        text: `${describeEffect(s.e, s.n)}${pays(s) && skippable ? ", unless you skip" : ""}`,
+        active: hidesItself(s.e) ? pays(s) : s.active,
+        when: s.e.when ?? null,
+      })),
     };
   });
 };

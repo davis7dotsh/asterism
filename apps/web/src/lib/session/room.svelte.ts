@@ -5,6 +5,7 @@ import {
   type RulesConfig,
   type Seat,
   applyAction,
+  eventsFor,
   stateFromView,
   viewFor,
 } from "@asterism/game";
@@ -112,6 +113,8 @@ export class Room implements GameSession {
   outdated = $state(false);
   /** Optimistic view shown until the server confirms. */
   #predicted = $state.raw<PlayerView | null>(null);
+  /** The card of a predicted play already shown: the server's own word of it is not shown twice. */
+  #told: string | null = null;
   #watch: Watch | null = null;
   #listeners = new Set<(b: Batch) => void>();
 
@@ -138,10 +141,15 @@ export class Room implements GameSession {
           if (!state.view) return;
           if (msg._tag === "Snapshot") {
             this.#predicted = null;
+            this.#told = null;
             this.#emit({ view: state.view, events: [], resync: true, history: state.log });
           } else if (msg._tag === "Update" && (prev?.view !== state.view || msg.events.length)) {
+            const told = this.#told;
             this.#predicted = null;
-            this.#emit({ view: state.view, events: msg.events, resync: false });
+            this.#told = null;
+            const from = msg.events.findIndex((e) => e.type === "played" && e.card === told);
+            // The play, and a card it was played over, were shown when it was predicted.
+            this.#emit({ view: state.view, events: msg.events.slice(from + 1), resync: false });
           }
         },
         onStatus: (s) => (this.connection = CONNECTION[s]),
@@ -220,7 +228,9 @@ export class Room implements GameSession {
       if (Result.isSuccess(r)) {
         const predicted = viewFor(r.success.state, seat);
         this.#predicted = predicted;
-        this.#emit({ view: predicted, events: [], resync: false });
+        this.#told = action.card;
+        const events = eventsFor(r.success.events, seat);
+        this.#emit({ view: predicted, events, resync: false });
       }
     }
     // The version this decision was made on: a stale click is rejected, never applied elsewhere.
@@ -246,7 +256,9 @@ export class Room implements GameSession {
         // Roll back anything predicted.
         if (this.#predicted && this.state?.view) {
           this.#predicted = null;
-          this.#emit({ view: this.state.view, events: [], resync: true });
+          this.#told = null;
+          const { view, log } = this.state;
+          this.#emit({ view, events: [], resync: true, history: log });
         }
       });
   }

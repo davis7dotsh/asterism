@@ -27,19 +27,19 @@ const farHills = "M-44 96Q12 83 64 91Q116 79 158 88Q184 84 204 92V106H-44Z";
 const poleX = 121;
 const poleBaseY = 102;
 const poleTopY = 39;
-const poleBody = `M${poleX - 1.9} ${poleTopY}H${poleX + 1.9}L${poleX + 2.6} ${poleBaseY}H${poleX - 2.6}Z`;
-const poleFinial = circle(poleX, poleTopY - 2.2, 3.2);
+const poleBody = `M${poleX - 2.6} ${poleTopY}H${poleX + 2.6}L${poleX + 3.4} ${poleBaseY}H${poleX - 3.4}Z`;
+const poleFinial = circle(poleX, poleTopY - 2.6, 4);
 const poleCollar = `M${poleX - 3.8} ${poleBaseY - 6.8}H${poleX + 3.8}V${poleBaseY - 2.6}H${poleX - 3.8}Z`;
 
 // Small surveyor's swallowtail pennant fluttering left into the open sky.
-const pennant = `M${poleX - 1.4} 43.5C111 42.2 101 46.8 89 47.6L96.8 52.5L90.5 57.4C101 56.2 111 53.2 ${poleX - 1.4} 54.8Z`;
-const pennantLit = `M${poleX - 1.4} 43.5C111 42.2 101 46.8 89 47.6L96.2 50.2C104.5 48.8 112 47.6 ${poleX - 1.4} 48.4Z`;
+const pennant = `M${poleX - 1.4} 42C108 40 96 46.6 78 46.4L88 54.4L79 63C96 62 108 57 ${poleX - 1.4} 60Z`;
+const pennantLit = `M${poleX - 1.4} 42C108 40 96 46.6 78 46.4L84 50.8C98 50.4 110 45.6 ${poleX - 1.4} 47.6Z`;
 
 // Near-foreground turned brass plumb weight resting at the near corner end of the taut chain.
 // Its pointed tip terminates cleanly on the dark earth (no tail extending from the point!).
 const plumbX = 29;
 const plumbY = 179.5;
-const chainStart: Pt = [41, 169];
+const chainStart: Pt = [44, 166];
 const chainEnd: Pt = [poleX - 1.5, poleBaseY - 4.5];
 const chainDx = chainEnd[0] - chainStart[0];
 const chainDy = chainEnd[1] - chainStart[1];
@@ -59,7 +59,7 @@ type LinkSpec = {
 
 /** Perspective-foreshortened Gunter's chain: long brass wire links joined by small brass rings. */
 const buildChainLinks = (): ReadonlyArray<LinkSpec> => {
-  const count = 7;
+  const count = 6;
   const out: LinkSpec[] = [];
   for (let i = 0; i < count; i++) {
     const u0 = (i / count) ** 1.2;
@@ -74,11 +74,11 @@ const buildChainLinks = (): ReadonlyArray<LinkSpec> => {
     out.push({
       cx: f1((x0 + x1) / 2),
       cy: f1((y0 + y1) / 2),
-      len: f1(segLen * 0.78),
-      hw: f1(3.3 * scale),
+      len: f1(segLen * 0.84),
+      hw: f1(5.4 * scale),
       ringX: f1(x1),
       ringY: f1(y1),
-      ringR: f1(2.7 * scale),
+      ringR: f1(3.6 * scale),
       t: um,
     });
   }
@@ -254,12 +254,12 @@ export const surveyChain: ArtPiece = {
     const stone = k.tone(k.local.slate);
 
     // Rich dark moor ground firmly in the suit's shadow family so the bright brass chain pops on Tide, Root and Veil.
-    const moorTop = k.mix(earth.shadow, k.suit.dark, 0.56);
-    const moorMid = k.mix(earth.deep, k.suit.deep, 0.5);
+    const moorTop = k.mix(earth.mid, k.suit.mid, 0.55);
+    const moorMid = k.mix(earth.shadow, k.suit.dark, 0.5);
     const moorDeep = k.mix(k.suit.deep, "#07080D", 0.36);
 
     const plumbAt = (content: string | (() => string)) =>
-      k.at(plumbX, plumbY, plumbDeg, 1, content);
+      k.at(plumbX, plumbY, plumbDeg, 1.28, content);
 
     // Subtle organic moor tufts and dark stones on the ground margins for natural scale.
     const tufts: ReadonlyArray<readonly [number, number, number]> = [
@@ -345,12 +345,9 @@ export const surveyChain: ArtPiece = {
         horizon: 96,
         lift: 0.46,
         patches: 11,
-        glow: { at: [108, 84], r: 88, color: k.suit.bright, strength: 0.56 },
+        glow: { at: [108, 84], r: 100, color: k.suit.bright, strength: 0.8 },
       }) +
-      k.soft(
-        `<ellipse cx="116" cy="84" rx="68" ry="26" fill="${k.suit.haze}" opacity="0.34"/>`,
-        8,
-      ) +
+      k.soft(`<ellipse cx="116" cy="84" rx="68" ry="26" fill="${k.suit.haze}" opacity="0.6"/>`, 8) +
       // 2. Soft distant hills in deeper suit silhouette.
       k.soft(k.fill(farHills, k.mix(k.suit.dark, k.suit.deep, 0.48), 0.92), 1.8) +
       // 3. Dark receding moor ground across full bleed, with rich mottled terrain depth.
@@ -413,7 +410,7 @@ export const surveyChain: ArtPiece = {
         ),
         2.6,
       ) +
-      k.glow(76, 136, 48, k.local.gold, 0.22) +
+      k.glow(76, 136, 60, k.local.gold, 0.34) +
       // 6. Brass tally tag and taut perspective surveyor's chain (focal line!).
       k.fill(
         tallyD,

@@ -59,7 +59,7 @@ All payloads are plain JSON. `code` is the 5-char room code (case-insensitive), 
 
 ## Protocol version (`Outdated`)
 
-`PROTOCOL_VERSION` (an integer, currently `2`) is bumped on every wire-incompatible change. The `hello` RPC (`{ protocol }` both ways; its shape never changes and it never fails) is the handshake.
+`PROTOCOL_VERSION` (an integer, currently `3`) is bumped on every wire-incompatible change. The `hello` RPC (`{ protocol }` both ways; its shape never changes and it never fails) is the handshake.
 
 - `watch` / `watchRoom` call `hello` before every subscribe and resubscribe, so a deploy that changes the protocol is caught when the socket reconnects. On a mismatch `onError` gets `RoomError { code: "Outdated", message: "The game was updated. Refresh the page (or update the CLI) to keep playing." }` and watching stops (like `NotFound` / `BadToken`). `onStatus` goes to `"stopped"`.
 - Every `makeClient` method resolves to `Result.fail(RoomError "Outdated")` instead of rejecting or throwing a raw `SchemaError` when the other side speaks another version. `makeClient`'s `createRoom` and `joinRoom` run the handshake first, so an outdated page never makes a room or takes a seat. `client.hello()` (`Result<void, RoomError>`) checks explicitly; `handshake(rawClient)` is the Effect form, `outdatedError` the error value.

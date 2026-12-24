@@ -1,5 +1,5 @@
-import { DEFAULT_RULES, type RulesConfig } from "@asterism/game";
-import { rulesFromParams, rulesToParams } from "./setup.ts";
+import { type BotLevel, DEFAULT_RULES, type RulesConfig } from "@asterism/game";
+import { botLevel, rulesFromParams, rulesToParams } from "./setup.ts";
 
 const has = () => typeof localStorage !== "undefined";
 const get = (k: string) => (has() ? localStorage.getItem(k) : null);
@@ -18,6 +18,10 @@ export const loadSetup = () => ({
     return raw === null ? DEFAULT_RULES : rulesFromParams(new URLSearchParams(raw));
   })(),
 });
+
+/** The practice bot's level, when one has been picked here. */
+export const loadBot = () => botLevel(get("asterism:bot"));
+export const saveBot = (level: BotLevel) => set("asterism:bot", level);
 
 export const saveSetup = (s: {
   deck: string;
