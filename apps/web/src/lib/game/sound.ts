@@ -1,9 +1,8 @@
 /**
  * What the table sounds like: a quiet reading room at night. Plucked gut strings, paper, chalk,
- * a low bell, glass. No files are loaded; three layers, each only knowing the one before it:
+ * a low bell, glass. Three layers:
  *
- *   samples   short sounds worked out once as plain numbers (`samples.ts`), so playing one costs
- *             a single buffer source
+ *   samples   recordings and their pitches, fetched only once the table can be heard
  *   score     a cue in, notes out: which samples, when, how loud. No audio in it
  *   desk      WebAudio: voices, room, compressor, volume
  *
@@ -14,8 +13,7 @@ import { toStore } from "svelte/store";
 import type { EffectKind } from "@asterism/game";
 import type { Cue, CueBus } from "./cues.ts";
 import { settings } from "./settings.svelte.ts";
-import { SAMPLES, type SampleName, TAKES, TUNED } from "./samples.ts";
-import type { Drawn, Wanted } from "./samples.worker.ts";
+import { loadSamples, room as impulse, type SampleName, voice } from "./samples.ts";
 import type { Rand } from "#lib/theme/pencil.ts";
 
 // ---------------------------------------------------------------------------
@@ -83,7 +81,10 @@ const IMPACT: Record<EffectKind, (lift: number, n: number) => ReadonlyArray<Note
     { sample: "firm", midi: 67, gain: 0.24 * lift, rate: 0.89, bend: 1, wet: 0.24 },
     { sample: "slide", gain: 0.07 * lift, rate: 1.3 },
   ],
-  harm: (lift) => [{ sample: "strike", gain: 0.5 * lift, wet: 0.2 }],
+  harm: (lift) => [
+    { sample: "tap", gain: 0.56 * lift, rate: 0.72, bend: 0.42, wet: 0.2 },
+    { sample: "damped", midi: 38, gain: 0.42 * lift, wet: 0.25 },
+  ],
   guard: (lift) => [
     { sample: "bell", midi: 74, gain: 0.16 * lift, wet: 0.4 },
     { sample: "glass", midi: 81, gain: 0.05 * lift, at: 0.06, wet: 0.5 },
@@ -101,7 +102,7 @@ const IMPACT: Record<EffectKind, (lift: number, n: number) => ReadonlyArray<Note
 export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
   switch (cue.t) {
     case "hover":
-      return [{ sample: "tick", gain: 0.16, wet: 0.05 }];
+      return [{ sample: "snap", gain: 0.035, rate: 0.78, wet: 0.05 }];
     case "pick":
       return [{ sample: "lift", gain: 0.13, wet: 0.08 }];
     case "turnCard":
@@ -110,9 +111,12 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
         { sample: "snap", gain: 0.12, at: 0.06, rate: 0.88 },
       ];
     case "cancel":
-      return [{ sample: "drop", gain: 0.14, wet: 0.08 }];
+      return [{ sample: "tap", gain: 0.14, wet: 0.08 }];
     case "refuse":
-      return [{ sample: "knock", gain: 0.34, wet: 0.1 }];
+      return [
+        { sample: "tap", gain: 0.32, rate: 0.74, wet: 0.1 },
+        { sample: "tap", gain: 0.24, at: 0.095, rate: 0.64 },
+      ];
     case "trace":
       return cue.shorter
         ? [{ sample: "damped", midi: degree(cue.n - 1), gain: 0.1, pan: across(cue.n - 1) }]
@@ -126,13 +130,13 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
             },
           ];
     case "charge":
-      return [{ sample: "swell", gain: 0.2 + 0.02 * Math.min(6, cue.path.length), wet: 0.25 }];
+      return [{ sample: "swell", gain: 0.29 + 0.02 * Math.min(6, cue.path.length), wet: 0.25 }];
     case "step": {
       const k = cue.index;
       const lift = 1 + Math.min(k, 7) * 0.06;
       const pan = across(k);
       return [
-        { sample: "firm", midi: degree(k), gain: 0.44 * lift, pan, wet: 0.28 },
+        { sample: "firm", midi: degree(k), gain: 0.31 * lift, pan, wet: 0.28 },
         // From the fourth card a second string joins an octave under, then glass over the top.
         ...(k >= 3
           ? [
@@ -207,10 +211,10 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
         case "play":
           return [{ sample: "lift", gain: 0.12, rate: 0.85 }];
         case "return":
-          return [{ sample: "fly", gain: 0.2, at, rate: 0.9, bend: 1.35, wet: 0.2 }];
+          return [{ sample: "slide", gain: 0.2, at, rate: 0.9, bend: 1.35, wet: 0.2 }];
         case "discard":
           return [
-            { sample: "drop", gain: 0.16, at, wet: 0.2 },
+            { sample: "tap", gain: 0.16, at, wet: 0.2 },
             { sample: "breath", gain: 0.06, at: at + 0.08, bend: 0.6, wet: 0.35 },
           ];
         case "destroy":
@@ -222,7 +226,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
           ];
         case "offer":
           return [
-            { sample: "fly", gain: 0.14, at, bend: 0.75, wet: 0.2 },
+            { sample: "slide", gain: 0.14, at, bend: 0.75, wet: 0.2 },
             { sample: "string", midi: 50 + cue.nth * 7, gain: 0.17, at: at + 0.1, wet: 0.35 },
           ];
       }
@@ -230,7 +234,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
     }
     case "land":
       return [
-        { sample: "tap", gain: 0.42, wet: 0.1 },
+        { sample: "tap", gain: 0.29, wet: 0.1 },
         // Each new line answers with a string: one is a fifth, four are the open chord.
         ...[57, 62, 65, 69].slice(0, cue.links).map((midi, i) => ({
           sample: "string" as const,
@@ -278,7 +282,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
     }
     case "ward":
       return cue.broke
-        ? [{ sample: "shatter", gain: 0.3, wet: 0.35 }]
+        ? [{ sample: "shatter", gain: 0.19, wet: 0.35 }]
         : [{ sample: "glass", midi: 81, gain: 0.06, at: 0.12, wet: 0.5 }];
     case "sigils":
       return cue.n > 0
@@ -291,7 +295,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
           }))
         : [{ sample: "chalk", gain: 0.1, rate: 0.8 }];
     case "destroy":
-      return [{ sample: "tear", gain: 0.5, wet: 0.22 }];
+      return [{ sample: "tear", gain: 0.32, wet: 0.22 }];
     case "progress": {
       if (cue.to <= cue.from) return [];
       const mine = was.me === null || was.me === cue.seat;
@@ -322,7 +326,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
             { sample: "bell", midi: 57, gain: 0.15, at: 0.13, wet: 0.4 },
             { sample: "string", midi: 74, gain: 0.05, at: 0.2, wet: 0.6 },
           ]
-        : [{ sample: "bell", midi: 45, gain: 0.12, rate: 0.98, wet: 0.35 }];
+        : [{ sample: "bell", midi: 45, gain: 0.12, wet: 0.35 }];
     case "victory": {
       // Drawn: an open fifth, nobody's.
       if (cue.seat === null)
@@ -412,7 +416,7 @@ const limiter = (ctx: BaseAudioContext) => {
 
 /**
  * Mixing desk on any audio context, live or offline (the offline one is how the sounds are
- * checked). A sample it has not been given with `store` is worked out the moment it is wanted.
+ * checked). Only decoded samples can start a voice.
  */
 export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Rand } = {}) => {
   const rate = ctx.sampleRate;
@@ -436,23 +440,10 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   squeeze.connect(limit.into);
   limit.out.connect(master).connect(ctx.destination);
 
-  const drawn = new Map<string, AudioBuffer>();
-  const store = (name: SampleName, pick: number, x: Float32Array) => {
-    const buffer = ctx.createBuffer(1, x.length, rate);
-    buffer.getChannelData(0).set(x);
-    drawn.set(`${name}:${pick}`, buffer);
-    return buffer;
-  };
-  const drawnOr = (name: SampleName, pick: number) =>
-    drawn.get(`${name}:${pick}`) ?? store(name, pick, SAMPLES[name](rate, pick));
-  /** The room and its air are heard with both ears: takes 0 and 1. */
-  const both = (name: "room" | "air") => {
-    const [l, r] = [drawnOr(name, 0), drawnOr(name, 1)];
-    const buffer = ctx.createBuffer(2, l.length, rate);
-    buffer.getChannelData(0).set(l.getChannelData(0));
-    buffer.getChannelData(1).set(r.getChannelData(0));
-    return buffer;
-  };
+  const buffers = new Map<string, AudioBuffer>();
+  const response = ctx.createBuffer(2, Math.ceil(rate * 1.6), rate);
+  for (const ear of [0, 1]) response.getChannelData(ear).set(impulse(rate, ear));
+  room.buffer = response;
 
   type Voice = {
     readonly src: AudioBufferSourceNode;
@@ -462,12 +453,12 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   let voices: Voice[] = [];
 
   const sound = (n: Note, when: number) => {
-    const pick = TUNED.has(n.sample) ? (n.midi ?? 62) : Math.floor(rand() * TAKES);
-    const buffer = drawnOr(n.sample, pick);
-    // Nobody plucks the same way twice. Tuned notes only waver by a few cents.
-    const loose = TUNED.has(n.sample) ? 0.0025 : 0.05;
-    const speed = (n.rate ?? 1) * (1 + (rand() * 2 - 1) * loose);
-    const secs = buffer.duration / Math.min(speed, n.bend ?? speed);
+    const take = voice(n.sample, n.midi ?? 62, rand());
+    const buffer = buffers.get(take.file);
+    if (!buffer) return;
+    const speed = (n.rate ?? 1) * take.rate;
+    const bend = n.bend === undefined ? speed : n.bend * take.rate;
+    const secs = buffer.duration / Math.min(speed, bend);
 
     const now = ctx.currentTime;
     voices = voices.filter((v) => v.end > now);
@@ -483,11 +474,15 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
     src.playbackRate.setValueAtTime(speed, when);
     if (n.bend !== undefined)
       src.playbackRate.exponentialRampToValueAtTime(
-        n.bend,
+        bend,
         when + Math.min(0.16, buffer.duration * 0.7),
       );
     const amp = ctx.createGain();
     amp.gain.value = n.gain * (1 + (rand() * 2 - 1) * 0.08);
+    if (n.sample === "damped" || n.sample === "string") {
+      // Palm the string on a backtrack. Let the full decay ring only on invocation.
+      amp.gain.setTargetAtTime(0, when + 0.035, n.sample === "damped" ? 0.04 : 0.28);
+    }
     const pan = ctx.createStereoPanner();
     pan.pan.value = Math.max(-1, Math.min(1, n.pan ?? (rand() * 2 - 1) * 0.08));
     const send = ctx.createGain();
@@ -525,16 +520,17 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   return {
     hear,
     master,
-    /** A sample worked out elsewhere, ahead of the first time it is wanted. */
-    store,
-    /** Until this is called the sounds are dry. */
-    openRoom: () => {
-      room.buffer = both("room");
+    buffers,
+    hush: () => {
+      for (const v of voices) v.src.stop();
+      voices = [];
+      nextStep = 0;
+      heard.clear();
     },
     /** The room tone. Returns the way to set how present it is: more on your turn. */
-    air: () => {
+    air: (buffer: AudioBuffer) => {
       const src = ctx.createBufferSource();
-      src.buffer = both("air");
+      src.buffer = buffer;
       src.loop = true;
       const dull = ctx.createBiquadFilter();
       dull.type = "lowpass";
@@ -565,39 +561,54 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
   let live: {
     readonly ctx: AudioContext;
     readonly table: ReturnType<typeof desk>;
-    readonly artist: Worker;
+    loading?: AbortController;
     presence?: (present: number) => void;
   } | null = null;
   let turn = 0;
   let volume = 0;
-  let closed = false;
+  let fade: ReturnType<typeof setTimeout> | undefined;
 
-  /** Runs only when there is someone to hear it. */
   const settle = () => {
-    if (!live || closed) return;
-    const on = volume > 0 && !document.hidden;
-    if (on && live.ctx.state !== "running") void live.ctx.resume();
-    if (!on && live.ctx.state === "running") void live.ctx.suspend();
+    clearTimeout(fade);
+    const current = live;
+    if (!current) return;
+    const { ctx, table } = current;
+    if (!volume || document.hidden) {
+      current.loading?.abort();
+      current.loading = undefined;
+      const sleep = () => {
+        table.hush();
+        void ctx.suspend();
+      };
+      if (document.hidden) sleep();
+      else fade = setTimeout(sleep, 150);
+      return;
+    }
+    if (ctx.state !== "running") void ctx.resume();
+    if (current.loading) return;
+    const controller = new AbortController();
+    current.loading = controller;
+    void loadSamples(ctx, table.buffers, controller.signal, air).then(() => {
+      const buffer = table.buffers.get("air");
+      if (controller.signal.aborted || !buffer || current.presence) return;
+      current.presence = table.air(buffer);
+      current.presence(turn);
+    });
   };
 
   const start = () => {
-    // Nobody who plays muted pays for the sounds.
-    if (!live && volume > 0) {
+    if (!volume || document.hidden) return;
+    if (!live) {
       const ctx = new AudioContext({ latencyHint: "interactive" });
       const table = desk(ctx);
       table.master.gain.value = loudness(volume);
-      const artist = drawAhead(table, ctx.sampleRate, () => {
-        if (!live || !air) return;
-        live.presence = table.air();
-        live.presence(turn);
-      });
-      live = { ctx, table, artist };
+      live = { ctx, table };
     }
     settle();
   };
-  // Touch only counts as a gesture when the finger lifts, so listen until it has really started.
   const GESTURES = ["pointerdown", "pointerup", "keydown"] as const;
-  const gesture = () => {
+  const gesture = (event: Event) => {
+    if (!event.isTrusted) return;
     start();
     if (live?.ctx.state === "running") ungesture();
   };
@@ -606,82 +617,33 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
   };
   for (const g of GESTURES) window.addEventListener(g, gesture, true);
 
-  document.addEventListener("visibilitychange", settle);
-
+  const sync = () => {
+    if (live) settle();
+    else if (navigator.userActivation?.hasBeenActive) start();
+  };
+  document.addEventListener("visibilitychange", sync);
   const unvolume = toStore(() => settings.gain).subscribe((gain) => {
     volume = gain;
-    if (!live) {
-      // Unmuted, or come from another page of the site: the gesture has already been made.
-      if (gain > 0 && navigator.userActivation?.hasBeenActive) start();
-      return;
-    }
-    live.table.master.gain.setTargetAtTime(loudness(gain), live.ctx.currentTime, 0.02);
-    // Let the fade finish before the context sleeps, so muting never clicks.
-    if (gain > 0) settle();
-    else setTimeout(settle, 150);
+    live?.table.master.gain.setTargetAtTime(loudness(gain), live.ctx.currentTime, 0.02);
+    sync();
   });
 
   const uncue = cues.on((cue) => {
-    if (cue.t === "turn") {
-      turn = cue.mine ? 1 : 0;
+    if (cue.t === "turn" || cue.t === "victory") {
+      turn = cue.t === "victory" ? -1 : cue.mine ? 1 : 0;
       live?.presence?.(turn);
     }
-    if (cue.t === "victory") live?.presence?.(-1);
-    if (live && volume > 0 && live.ctx.state === "running") live.table.hear(cue);
+    if (volume && !document.hidden && live?.ctx.state === "running") live.table.hear(cue);
   });
 
   return () => {
-    closed = true;
+    clearTimeout(fade);
     uncue();
     unvolume();
     ungesture();
-    document.removeEventListener("visibilitychange", settle);
-    live?.artist.terminate();
+    document.removeEventListener("visibilitychange", sync);
+    live?.loading?.abort();
     void live?.ctx.close();
     live = null;
   };
-};
-
-/**
- * Every sound of a game, worked out beside the page so that none costs a frame: the room first,
- * then a first turn, then the rest. The air comes last; `aired` is called when it is there.
- */
-const drawAhead = (table: ReturnType<typeof desk>, rate: number, aired: () => void) => {
-  const artist = new Worker(new URL("./samples.worker.ts", import.meta.url), { type: "module" });
-  const ask = (name: SampleName, ...picks: ReadonlyArray<number>) => {
-    for (const pick of picks) artist.postMessage({ name, pick, rate } satisfies Wanted);
-  };
-  const steps = Array.from({ length: 12 }, (_, k) => degree(k));
-  const takes = Array.from({ length: TAKES }, (_, i) => i);
-  ask("room", 0, 1);
-  for (const name of ["tick", "lift", "tap", "snap", "drop", "riffle"] as const)
-    ask(name, ...takes);
-  ask("bell", 50, 57, 45, 74);
-  ask("glass", 81, 86, 74, 79);
-  ask("string", ...steps.slice(0, 8), 57);
-  ask("firm", ...steps.slice(0, 8), 57, 60);
-  for (const name of [
-    "swell",
-    "strike",
-    "tear",
-    "chalk",
-    "slide",
-    "fly",
-    "breath",
-    "knock",
-    "shatter",
-  ] as const)
-    ask(name, ...takes);
-  ask("firm", ...steps.slice(8), 50, 66, 78);
-  ask("string", ...steps.slice(8), 50);
-  ask("damped", 50, ...steps);
-  ask("bell", 51, 38);
-  ask("glass", 90, 82, 84, 89, 91);
-  ask("air", 0, 1);
-  artist.addEventListener("message", ({ data }: MessageEvent<Drawn>) => {
-    table.store(data.name, data.pick, data.x);
-    if (data.name === "room" && data.pick === 1) table.openRoom();
-    if (data.name === "air" && data.pick === 1) aired();
-  });
-  return artist;
 };
