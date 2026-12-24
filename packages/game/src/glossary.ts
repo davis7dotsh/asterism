@@ -14,7 +14,7 @@ const ENTRIES = [
   ),
   entry(
     "Span",
-    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 7 columns needs at least 7 cards spread across the mat.",
+    "A constellation spans a column (or row) when it has a face-up card in it, so spanning 8 columns needs at least 8 cards spread across the mat.",
     /span/i,
   ),
   entry(
@@ -24,12 +24,12 @@ const ENTRIES = [
   ),
   entry(
     "Invoke",
-    "Once per turn per constellation, trace a path through its connected cards from any start to any end, no card twice, and each card on the path resolves in order.",
+    "Once per turn per constellation, trace a path through its connected cards, no card twice, and each card on it resolves in order; only one path a turn may be a single card.",
     /invoke/i,
   ),
   entry(
     "Path",
-    "The cards you traced when invoking, counted start to end; a path of 3 is three cards.",
+    "The cards you traced when invoking, counted start to end; it is set when you invoke, so a card moved while it resolves still takes its turn.",
     /\bpath\b/i,
   ),
   entry(
@@ -71,6 +71,26 @@ const ENTRIES = [
     "Links through",
     "While this card is face up, your sight lines pass over your own face-down cards as if those cells were empty.",
     /pass through/i,
+  ),
+  entry(
+    "Behind",
+    "That part only happens while your opponent has more cards on their mat than you have on yours.",
+    /\bbehind:/i,
+  ),
+  entry(
+    "Repeat",
+    "This card does everything the card before it on the path does, as if this card did it; first on a path it does nothing, and a repeat never copies a repeat.",
+    /\brepeat/i,
+  ),
+  entry(
+    "Resonance",
+    "The last card of a path of 4 or more cards resolves a second time, except effects that harm the enemy.",
+    /resonan/i,
+  ),
+  entry(
+    "Offering",
+    "Once per turn, put two cards from your hand under your deck to play one more card.",
+    /offering/i,
   ),
   entry(
     "Spent",
@@ -139,7 +159,16 @@ const ENTRIES = [
     /\bvoid\b/i,
   ),
   entry("Destroy", "Put a card from a mat into its owner's void.", /destroy/i),
-  entry("Discard", "Your opponent puts a random card from their hand into their void.", /discard/i),
+  entry(
+    "Discard",
+    "Your opponent chooses a card from their hand and puts it into their void.",
+    /discard/i,
+  ),
+  entry(
+    "When destroyed",
+    "Happens for the card's owner when an effect destroys it, whether it was face up or face down.",
+    /when destroyed/i,
+  ),
   entry("Return", "Put a card from a mat back into its owner's hand.", /\breturn/i),
   entry(
     "Ward",

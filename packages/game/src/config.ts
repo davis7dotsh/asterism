@@ -14,6 +14,10 @@ export const DEFAULT_RULES: RulesConfig = {
   hexPlay: false,
   turnLimit: 30,
   sigilCap: 3,
+  resonance: 4,
+  soloInvokes: 1,
+  mulligan: true,
+  offering: true,
 };
 
 /**

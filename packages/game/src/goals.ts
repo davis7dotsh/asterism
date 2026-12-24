@@ -1,4 +1,4 @@
-import { getCard } from "./cards.ts";
+import { getCard, goalText } from "./cards.ts";
 import {
   type BoardWithBonus,
   cellIndex,
@@ -10,7 +10,7 @@ import {
   reachOf,
   spanOf,
 } from "./geometry.ts";
-import type { Goal, Progress, Seat } from "./schema.ts";
+import type { Goal, Progress, RulesConfig, Seat } from "./schema.ts";
 
 /** What goal progress needs to know. Satisfied by both `GameState` and `PlayerView`-derived data. */
 export type GoalBoard = BoardWithBonus & {
@@ -18,6 +18,7 @@ export type GoalBoard = BoardWithBonus & {
 };
 type GoalPlayer = {
   readonly pathBonus: number;
+  readonly solos: number;
   readonly greatWork: string;
   readonly longestPath: number;
   readonly void: ReadonlyArray<unknown>;
@@ -60,6 +61,17 @@ export const cornersHeld = (board: GoalBoard, seat: Seat, size: number) => {
   return { any, big, best };
 };
 
+/** Columns The Unbroken Horizon asks for on this mat: a narrower mat asks for every column it has. */
+const columnsNeeded = (config: RulesConfig, n: number) => Math.min(n, config.cols);
+
+/** A Great Work's text on this mat. Only a narrow mat changes one, The Unbroken Horizon's. */
+export const goalTextOn = (config: RulesConfig, greatWork: string) => {
+  const goal = goalOf(greatWork);
+  return goal.type === "constellationColumns"
+    ? goalText({ ...goal, n: columnsNeeded(config, goal.n) })
+    : getCard(greatWork).text;
+};
+
 /** Current measure toward `seat`'s Great Work. */
 export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
   const goal = goalOf(board.players[seat].greatWork);
@@ -91,11 +103,17 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       }
       case "sigils":
         return mat.reduce((n, s) => n + (s?.face === "up" ? s.sigils : 0), 0);
-      case "constellationColumns":
+      case "constellationColumns": {
+        // Counted in columns; the last one only counts once the constellation is big enough.
+        const need = columnsNeeded(board.config, goal.n);
         return Math.max(
           0,
-          ...constellations(board, seat).map((c) => spanOf(board, seat, c.cards).columns),
+          ...constellations(board, seat).map((c) => {
+            const { columns } = spanOf(board, seat, c.cards);
+            return c.cards.length >= goal.size ? columns : Math.min(columns, need - 1);
+          }),
         );
+      }
       case "corners": {
         // Two things to gather, counted together: corners held, and cards in the constellation
         // that holds them (up to the size asked for).
@@ -103,7 +121,13 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
       }
     }
   })();
-  return { current, target: goal.type === "corners" ? goal.n + goal.size : goal.n };
+  const target =
+    goal.type === "corners"
+      ? goal.n + goal.size
+      : goal.type === "constellationColumns"
+        ? columnsNeeded(board.config, goal.n)
+        : goal.n;
+  return { current, target };
 };
 
 /** Whether `seat` has achieved their Great Work. */

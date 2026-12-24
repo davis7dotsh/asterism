@@ -34,11 +34,13 @@
   };
 
   const condLabel = (w: NonNullable<CardEffect["when"]>) =>
-    w.if === "pathPosition" ? `${ord(w.n)}+ on the path` : w.if === "leap" ? `Leap ${w.n}+` : `Ends a path of ${w.n}+`;
+    w.if === "behind" ? "Behind" : w.if === "pathPosition" ? `${ord(w.n)}+ on the path` : w.if === "leap" ? `Leap ${w.n}+` : `Ends a path of ${w.n}+`;
 
   /** Why a condition fails on this path, in a few words. */
   const why = (w: NonNullable<CardEffect["when"]>, index: number, len: number) =>
-    w.if === "pathPosition"
+    w.if === "behind"
+      ? "you are not"
+      : w.if === "pathPosition"
       ? `it is ${ord(index + 1)}`
       : w.if === "leap"
         ? index === 0

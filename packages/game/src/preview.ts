@@ -1,6 +1,7 @@
 import { getCard } from "./cards.ts";
-import { type Board, constellations, gapBetween, locate, spanOf } from "./geometry.ts";
-import type { Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
+import { type Board, constellations, gapBetween, locate, resonates, spanOf } from "./geometry.ts";
+import { echoedEffects, isBehind } from "./engine.ts";
+import type { Condition, Amount, CardId, CardEffect, EffectKind, Seat, Target } from "./schema.ts";
 
 const WORDS = ["no", "one", "two", "three"];
 const count = (n: number) => WORDS[n] ?? String(n);
@@ -22,14 +23,14 @@ const whose = (t: Target, showFaceUp = false, faceImplied = false) => {
   const kind = `${t.lesser ? "lesser " : ""}${t.zone ? `${t.zone} ` : ""}`;
   if (t.pick === "all") {
     if (t.scope === "constellation") return "every card in this constellation";
-    if (t.scope === "row" || t.scope === "column") {
+    if (t.scope === "row" || t.scope === "column" || t.scope === "cross") {
       const who =
         t.side === "enemy"
           ? `${face}${kind}enemy card`
           : t.side === "own"
             ? `of your ${face}${kind}cards`
             : `${face}${kind}card`;
-      return `each ${who} in this ${t.scope}`;
+      return `each ${who} in this ${t.scope === "cross" ? "row or column" : t.scope}`;
     }
     if (t.zone && t.side === "own") return `each of your ${face}${kind}cards`;
     if (t.side === "own") return `all your ${face}${kind}cards`;
@@ -69,7 +70,7 @@ export const describeEffect = (e: CardEffect, resolved: number | null = null) =>
     case "draw":
       return `Draw ${amountText(e.n, resolved, "card")}`;
     case "search":
-      return `Search your deck for ${e.tag ? `a ${title(e.tag)}` : "any"} card`;
+      return `Search your deck for ${e.tag ? `a ${title(e.tag)}` : "any"} card${e.orDraw ? ", or draw a card" : ""}`;
     case "extraPlay":
       return `Play ${count(resolved ?? e.n)} more card${(resolved ?? e.n) === 1 ? "" : "s"}`;
     case "extendPath": {
@@ -101,8 +102,12 @@ export const describeEffect = (e: CardEffect, resolved: number | null = null) =>
       return typeof e.n === "object" && e.n.per === "before" && resolved === null
         ? `Put a sigil on ${whose(e.target)} for each card before it on the path`
         : `Put ${amountText(e.n, resolved, "sigil")} on ${whose(e.target)}`;
+    case "recover":
+      return "Take a card from your void into your hand";
+    case "echo":
+      return "Repeat the card before it on the path";
     case "discard":
-      return `Your opponent discards ${plural(resolved ?? e.n, "random hand card")}`;
+      return `Your opponent discards ${plural(resolved ?? e.n, "hand card")}`;
   }
 };
 
@@ -112,6 +117,8 @@ export type EffectPreview = {
   readonly text: string;
   /** False when its condition fails on this path, so it will be skipped. */
   readonly active: boolean;
+  /** The clause it hangs on, if any (an echo brings the copied card's). */
+  readonly when: Condition | null;
 };
 
 export type CardPreview = {
@@ -119,6 +126,8 @@ export type CardPreview = {
   readonly def: string;
   /** 0-based position on the path. */
   readonly index: number;
+  /** Resonance: this card ends a path long enough to resolve it twice. */
+  readonly twice: boolean;
   readonly effects: ReadonlyArray<EffectPreview>;
 };
 
@@ -153,19 +162,23 @@ export const previewInvoke = (
   return resolving.map(({ card, index, boost }) => {
     const slot = slotOf(card);
     const def = getCard(slot?.def ?? null);
-    const effects = slot?.reversed && def.reversed ? def.reversed : def.effects;
+    const before = index > 0 ? slotOf(path[index - 1]!) : null;
+    const effects = slot ? echoedEffects(slot, before).map((x) => x.effect) : [];
     return {
       card,
       def: def.id,
       index,
+      twice: index === len - 1 && resonates(board.config, len),
       effects: effects.map((e) => {
         const active = !e.when
           ? true
-          : e.when.if === "pathPosition"
-            ? index + 1 >= e.when.n
-            : e.when.if === "leap"
-              ? index > 0 && gapAt(index) >= e.when.n
-              : index === len - 1 && len >= e.when.n;
+          : e.when.if === "behind"
+            ? isBehind(board, seat)
+            : e.when.if === "pathPosition"
+              ? index + 1 >= e.when.n
+              : e.when.if === "leap"
+                ? index > 0 && gapAt(index) >= e.when.n
+                : index === len - 1 && len >= e.when.n;
         const amount = "n" in e ? e.n : null;
         const resolved =
           amount === null
@@ -179,7 +192,13 @@ export const previewInvoke = (
                   : amount.per === "rowsSpanned"
                     ? spanOf(board, seat, group?.cards ?? []).rows
                     : tagCount(amount.tag);
-        return { op: e.op, kind: e.kind, text: describeEffect(e, resolved), active };
+        return {
+          op: e.op,
+          kind: e.kind,
+          text: describeEffect(e, resolved),
+          active,
+          when: e.when ?? null,
+        };
       }),
     };
   });

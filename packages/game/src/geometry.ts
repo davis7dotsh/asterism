@@ -7,9 +7,11 @@ export type Board = {
   readonly mats: readonly [Mat, Mat];
 };
 
+type PathPlayer = { readonly pathBonus: number; readonly solos: number };
+
 /** A board that also knows each player's pending path bonus. */
 export type BoardWithBonus = Board & {
-  readonly players: readonly [{ readonly pathBonus: number }, { readonly pathBonus: number }];
+  readonly players: readonly [PathPlayer, PathPlayer];
 };
 
 /**
@@ -321,6 +323,14 @@ export const spanOf = (board: Board, mat: Seat, cards: ReadonlyArray<CardId>) =>
 export const reachOf = (config: RulesConfig, power: number, bonus = 0) =>
   Math.max(0, (config.pathLength === "jumps" ? power + 1 : power) + bonus);
 
+/** Whether a player who has invoked `solos` single-card paths this turn may invoke another. */
+export const soloAllowed = (config: RulesConfig, solos: number) =>
+  config.soloInvokes === 0 || solos < config.soloInvokes;
+
+/** Whether the last card of a path of `cards` resolves twice. */
+export const resonates = (config: RulesConfig, cards: number) =>
+  config.resonance > 0 && cards >= config.resonance;
+
 /** All simple paths starting at `start`, up to `maxCards` cards, start included. */
 export const pathsFrom = (
   adj: ReadonlyMap<CardId, ReadonlyArray<CardId>>,
@@ -382,7 +392,10 @@ export const reachablePaths = (board: BoardWithBonus, mat: Seat, start: CardId) 
   const group = constellations(board, mat).find((c) => c.cards.includes(start));
   if (!group || group.spent) return [];
   const reach = reachOf(board.config, group.power, board.players[mat].pathBonus);
-  return pathsFrom(connections(board, mat), start, reach);
+  const paths = pathsFrom(connections(board, mat), start, reach);
+  return soloAllowed(board.config, board.players[mat].solos)
+    ? paths
+    : paths.filter((p) => p.length > 1);
 };
 
 /** Whether consecutive cards of `path` are connected on `mat` and none repeats. */

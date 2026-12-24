@@ -20,13 +20,16 @@ import {
   stateFromView,
 } from "@asterism/game";
 import type { Batch, GameSession } from "#lib/session/types.ts";
+import { cueBus } from "./cues.ts";
 import { terms } from "#lib/terms.svelte.ts";
 
 export type Mode =
   | { readonly t: "idle" }
   | { readonly t: "play"; readonly card: CardId; readonly placement: Placement }
   | { readonly t: "flip"; readonly card: CardId; readonly reversed: boolean }
-  | { readonly t: "invoke"; readonly path: ReadonlyArray<CardId> };
+  | { readonly t: "invoke"; readonly path: ReadonlyArray<CardId> }
+  /** Choosing the two hand cards of an offering. */
+  | { readonly t: "offer"; readonly cards: ReadonlyArray<CardId> };
 
 export type Spot = { readonly mat: Seat; readonly cell: Cell };
 
@@ -176,6 +179,8 @@ const MAX_BATCH_MS = 4200;
  */
 export class Table {
   readonly session: GameSession;
+  /** Moments of play, for sound, flights and particles (see cues.ts). */
+  readonly cues = cueBus();
   /** The view on screen. Lags the session's view while an animation plays. */
   shown = $state.raw<PlayerView | null>(null);
   mode = $state.raw<Mode>({ t: "idle" });
@@ -263,6 +268,41 @@ export class Table {
       this.legal.length > 0 &&
       this.legal.every((a) => a.type === "endTurn"),
   );
+
+  canOffer = $derived(this.legal.some((a) => a.type === "offer"));
+  canMulligan = $derived(this.legal.some((a) => a.type === "mulligan"));
+  /** A prompt with more choices after it: one press can decline them all. */
+  canSkipRest = $derived(this.legal.some((a) => a.type === "skipRest"));
+  /** Cards of your hand an enemy effect makes you choose from. */
+  handPrompt = $derived.by((): ReadonlySet<CardId> => {
+    const p = this.prompt;
+    return new Set(p?.type === "chooseHandCard" ? p.options : []);
+  });
+
+  /** Links each empty cell would give the held card, by `mat,x,y`. Only cells it may go to. */
+  linkGains = $derived.by((): ReadonlyMap<string, number> => {
+    const m = this.mode;
+    const v = this.shown;
+    if (m.t !== "play" || !v || this.seat === null) return new Map();
+    const me = this.seat;
+    const state = stateFromView(v);
+    const links = (b: Board, mat: Seat) =>
+      sightlines(b, mat).filter((l) => l.connected && (l.from === m.card || l.hit === m.card))
+        .length / 2;
+    return new Map(
+      this.playSpots.map((spot) => {
+        const r = applyAction(state, me, {
+          type: "play",
+          card: m.card,
+          cell: spot.cell,
+          placement: m.placement,
+          ...(spot.mat === me ? {} : { mat: spot.mat }),
+        });
+        const n = Result.isSuccess(r) ? links(r.success.state, spot.mat) : 0;
+        return [`${spot.mat},${spot.cell.x},${spot.cell.y}`, n];
+      }),
+    );
+  });
 
   playable = $derived(new Set(this.legal.flatMap((a) => (a.type === "play" ? [a.card] : []))));
 
@@ -941,9 +981,38 @@ export class Table {
     else this.mode = { t: "idle" };
   }
 
+  /** Start choosing an offering, or put it back. */
+  toggleOffer() {
+    if (this.mode.t === "offer") this.mode = { t: "idle" };
+    else if (this.canOffer) this.mode = { t: "offer", cards: [] };
+  }
+
+  /** Put a hand card in the offering or take it out. The second one completes the choice. */
+  offerCard(card: CardId) {
+    const m = this.mode;
+    if (m.t !== "offer") return;
+    const cards = m.cards.includes(card)
+      ? m.cards.filter((c) => c !== card)
+      : [...m.cards, card].slice(-2);
+    this.mode = { t: "offer", cards };
+  }
+
+  mulligan() {
+    if (this.canMulligan) this.act({ type: "mulligan" });
+  }
+
+  skipRest() {
+    if (this.canSkipRest) this.act({ type: "skipRest" });
+  }
+
   /** Enter: commit whatever is being built. */
   confirm() {
     const m = this.mode;
+    if (m.t === "offer") {
+      const [a, b] = m.cards;
+      if (a && b) this.act({ type: "offer", cards: [a, b] });
+      return;
+    }
     if (m.t === "invoke") {
       const path = m.path;
       if (this.invokePaths.some((p) => p.length === path.length && prefixOf(path, p)))

@@ -35,7 +35,7 @@ export const one = (
 ): Target => ({ pick: "one", side, ...filter });
 export const all = (
   side: Side,
-  scope: "constellation" | "mat" | "row" | "column",
+  scope: "constellation" | "mat" | "row" | "column" | "cross",
   filter: { face?: "up" | "down"; lesser?: boolean; zone?: Zone } = {},
 ): Target => ({ pick: "all", side, scope, ...filter });
 
@@ -47,9 +47,13 @@ export const pathPosition = (n: number): Condition => ({ if: "pathPosition", n }
 export const endsPath = (n: number): Condition => ({ if: "endsPath", n });
 export const leap = (n: number): Condition => ({ if: "leap", n });
 
+/** Only while the opponent has more cards on their mat than you on yours. */
+export const behind: Condition = { if: "behind" };
+
 export const fx = {
   draw: (n: Amount, o?: Opts) => withWhen({ op: "draw", n, kind: "gain" }, o),
-  search: (tag: Tag | null, o?: Opts) => withWhen({ op: "search", tag, kind: "gain" }, o),
+  search: (tag: Tag | null, o?: Opts & { readonly orDraw?: boolean }) =>
+    withWhen({ op: "search", tag, ...(o?.orDraw ? { orDraw: true } : {}), kind: "gain" }, o),
   extraPlay: (n: number, o?: Opts) => withWhen({ op: "extraPlay", n, kind: "gain" }, o),
   hexPlay: (n: number, o?: Opts) => withWhen({ op: "hexPlay", n, kind: "gain" }, o),
   extendPath: (n: number, o?: Opts) => withWhen({ op: "extendPath", n, kind: "gain" }, o),
@@ -75,6 +79,9 @@ export const fx = {
   ward: (target: Target, o?: Opts) => withWhen({ op: "ward", target, kind: "guard" }, o),
   mark: (target: Target, n: Amount, o?: Opts) =>
     withWhen({ op: "mark", target, n, kind: "mark" }, o),
+  recover: (o?: Opts) => withWhen({ op: "recover", kind: "gain" }, o),
+  /** Never the first card of a path: there is nothing before it to copy. */
+  echo: () => withWhen({ op: "echo", kind: "shape" }, { when: pathPosition(2) }),
   discard: (n: number, o?: Opts) => withWhen({ op: "discard", n, kind: "harm" }, o),
 } satisfies Record<CardEffect["op"], (...args: never[]) => CardEffect>;
 

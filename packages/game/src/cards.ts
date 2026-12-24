@@ -1,6 +1,7 @@
 import {
   all,
   before,
+  behind,
   endsPath,
   fx,
   leap,
@@ -23,6 +24,7 @@ type Spec = {
   readonly reversedText?: string;
   readonly reversed?: ReadonlyArray<CardEffect>;
   readonly reveal?: ReadonlyArray<CardEffect>;
+  readonly lost?: ReadonlyArray<CardEffect>;
   readonly statics?: ReadonlyArray<Static>;
 };
 
@@ -55,6 +57,7 @@ const build = (
   ...(s.reversedText !== undefined ? { reversedText: s.reversedText } : {}),
   ...(s.reversed ? { reversed: s.reversed } : {}),
   ...(s.reveal ? { reveal: s.reveal } : {}),
+  ...(s.lost ? { lost: s.lost } : {}),
   ...(s.statics ? { statics: s.statics } : {}),
 });
 
@@ -112,25 +115,31 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["key", "flame"],
       ports: "N",
       power: 0,
-      text: "2nd+ on the path: play one more card.",
-      effects: [fx.extraPlay(1, { when: pathPosition(2) })],
-      reversedText: "Draw two cards.",
-      reversed: [fx.draw(2)],
+      text: "2nd+ on the path: play one more card. Flip this face down.",
+      effects: [
+        fx.extraPlay(1, { when: pathPosition(2) }),
+        fx.flip("down", self, { when: pathPosition(2) }),
+      ],
+      reversedText: "2nd+ on the path: draw two cards.",
+      reversed: [fx.draw(2, { when: pathPosition(2) })],
     },
     root: {
       tags: ["key", "bone"],
       ports: "S",
       power: 1,
-      text: "2nd+ on the path: play one more card.",
-      effects: [fx.extraPlay(1, { when: pathPosition(2) })],
+      text: "2nd+ on the path: play one more card. Flip this face down.",
+      effects: [
+        fx.extraPlay(1, { when: pathPosition(2) }),
+        fx.flip("down", self, { when: pathPosition(2) }),
+      ],
     },
     veil: {
       tags: ["key", "moon"],
       ports: "W",
       power: 1,
-      text: "2nd+ on the path: play one more card. Reveal: play two more.",
-      effects: [fx.extraPlay(1, { when: pathPosition(2) })],
-      reveal: [fx.extraPlay(2)],
+      text: "3rd+ on the path: play one more card. Reveal: draw a card.",
+      effects: [fx.extraPlay(1, { when: pathPosition(3) })],
+      reveal: [fx.draw(1)],
     },
   }),
   ...lesser("Dowsing Rod", {
@@ -138,22 +147,22 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["water", "moon"],
       ports: "ES",
       power: 0,
-      text: "Search your deck for a Moon card.",
-      effects: [fx.search("moon")],
+      text: "Search your deck for a Moon card, or draw a card.",
+      effects: [fx.search("moon", { orDraw: true })],
     },
     veil: {
       tags: ["dream", "eye"],
       ports: "EW",
       power: 0,
-      text: "Search your deck for a Dream card.",
-      effects: [fx.search("dream")],
+      text: "Search your deck for a Dream card, or draw a card.",
+      effects: [fx.search("dream", { orDraw: true })],
     },
     root: {
       tags: ["bone", "thorn"],
       ports: "NS",
       power: 1,
-      text: "Search your deck for a Bone card.",
-      effects: [fx.search("bone")],
+      text: "Search your deck for a Bone card, or draw a card.",
+      effects: [fx.search("bone", { orDraw: true })],
     },
   }),
   ...lesser("Tidecall", {
@@ -191,17 +200,17 @@ const LESSER: ReadonlyArray<CardDef> = [
     },
     ember: {
       tags: ["serpent", "flame"],
-      ports: "W",
+      ports: "EW",
       power: 1,
-      text: "2nd+ on the path: move an enemy card within their mat.",
-      effects: [fx.move(one("enemy"), { when: pathPosition(2) })],
+      text: "3rd+ on the path: move an enemy card within their mat.",
+      effects: [fx.move(one("enemy"), { when: pathPosition(3) })],
     },
     veil: {
       tags: ["moon", "water"],
       ports: "ES",
       power: 0,
-      text: "Move an enemy card within their mat.",
-      effects: [fx.move(one("enemy"))],
+      text: "2nd+ on the path: move an enemy card within their mat.",
+      effects: [fx.move(one("enemy"), { when: pathPosition(2) })],
       reversedText: "Move one of your cards within your mat.",
       reversed: [fx.move(one("own"))],
     },
@@ -228,7 +237,7 @@ const LESSER: ReadonlyArray<CardDef> = [
     },
     root: {
       tags: ["thorn", "moon"],
-      ports: "W",
+      ports: "EW",
       power: 1,
       text: "3rd+ on the path: flip an enemy card face down.",
       effects: [fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(3) })],
@@ -365,8 +374,8 @@ const LESSER: ReadonlyArray<CardDef> = [
       power: 1,
       text: "Swap two of your cards.",
       effects: [fx.swap("own")],
-      reversedText: "Swap two enemy cards.",
-      reversed: [fx.swap("enemy")],
+      reversedText: "2nd+ on the path: swap two enemy cards.",
+      reversed: [fx.swap("enemy", { when: pathPosition(2) })],
     },
   }),
   ...lesser("Nettle", {
@@ -374,15 +383,15 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["thorn", "flame"],
       ports: "NE",
       power: 0,
-      text: "2nd+ on the path: your opponent discards a random hand card.",
+      text: "2nd+ on the path: your opponent discards a card.",
       effects: [fx.discard(1, { when: pathPosition(2) })],
     },
     root: {
       tags: ["thorn", "serpent"],
-      ports: "S",
+      ports: "NS",
       power: 1,
-      text: "2nd+ on the path: your opponent discards a random hand card.",
-      effects: [fx.discard(1, { when: pathPosition(2) })],
+      text: "3rd+ on the path: your opponent discards a card.",
+      effects: [fx.discard(1, { when: pathPosition(3) })],
     },
   }),
   ...lesser("Lodestone", {
@@ -390,15 +399,15 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["salt", "key"],
       ports: "NES",
       power: 1,
-      text: "The next path you invoke this turn may be 3 cards longer.",
-      effects: [fx.extendPath(3)],
+      text: "Repeat the effect of the card before this on the path.",
+      effects: [fx.echo()],
     },
     tide: {
       tags: ["key", "moon"],
       ports: "EW",
       power: 0,
-      text: "The next path you invoke this turn may be 3 cards longer.",
-      effects: [fx.extendPath(3)],
+      text: "Repeat the effect of the card before this on the path.",
+      effects: [fx.echo()],
     },
   }),
   ...lesser("Survey Chain", {
@@ -436,8 +445,8 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["salt", "water"],
       ports: "NS",
       power: 0,
-      text: "Ward each of your cards in this column.",
-      effects: [fx.ward(all("own", "column"))],
+      text: "Ward each of your cards in this column. Draw a card.",
+      effects: [fx.ward(all("own", "column")), fx.draw(1)],
     },
   }),
   ...lesser("Wildfire", {
@@ -445,15 +454,15 @@ const LESSER: ReadonlyArray<CardDef> = [
       tags: ["flame", "ash"],
       ports: "NS",
       power: 1,
-      text: "Ends a path of 3+: flip down each enemy card in this column.",
-      effects: [fx.flip("down", all("enemy", "column", { face: "up" }), { when: endsPath(3) })],
+      text: "3rd+ on the path: flip down each enemy card in this column.",
+      effects: [fx.flip("down", all("enemy", "column", { face: "up" }), { when: pathPosition(3) })],
     },
     veil: {
       tags: ["flame", "dream"],
       ports: "EW",
       power: 0,
-      text: "Ends a path of 4+: flip down each enemy card in this row.",
-      effects: [fx.flip("down", all("enemy", "row", { face: "up" }), { when: endsPath(4) })],
+      text: "4th+ on the path: flip down each enemy card in this row.",
+      effects: [fx.flip("down", all("enemy", "row", { face: "up" }), { when: pathPosition(4) })],
     },
   }),
   ...lesser("Far Lantern", {
@@ -475,7 +484,7 @@ const LESSER: ReadonlyArray<CardDef> = [
   ...lesser("Cairn", {
     root: {
       tags: ["bone", "salt"],
-      ports: "S",
+      ports: "NS",
       power: 1,
       text: "2nd+ on the path: play a card face down on the enemy mat.",
       effects: [fx.hexPlay(1, { when: pathPosition(2) })],
@@ -524,6 +533,72 @@ const LESSER: ReadonlyArray<CardDef> = [
       reversed: [fx.mark(one("own", { face: "up", zone: "corner" }), 1)],
     },
   }),
+  ...lesser("Driftwood", {
+    tide: {
+      tags: ["water", "bone"],
+      ports: "EW",
+      power: 0,
+      text: "2nd+ on the path: take a card from your void into your hand.",
+      effects: [fx.recover({ when: pathPosition(2) })],
+    },
+    root: {
+      tags: ["bone", "thorn"],
+      ports: "NES",
+      power: 0,
+      text: "2nd+ on the path: take a card from your void into your hand.",
+      effects: [fx.recover({ when: pathPosition(2) })],
+    },
+  }),
+  ...lesser("Cinder Vow", {
+    ember: {
+      tags: ["ash", "flame"],
+      ports: "NES",
+      power: 1,
+      text: "When destroyed: draw two cards.",
+      effects: [],
+      lost: [fx.draw(2)],
+    },
+    veil: {
+      tags: ["ash", "dream"],
+      ports: "EW",
+      power: 0,
+      text: "Put a sigil on this. When destroyed: draw two cards.",
+      effects: [fx.mark(self, 1)],
+      lost: [fx.draw(2)],
+    },
+  }),
+  ...lesser("Empty Chair", {
+    veil: {
+      tags: ["dream", "bell"],
+      ports: "EW",
+      power: 0,
+      text: "Behind: play one more card.",
+      effects: [fx.extraPlay(1, { when: behind })],
+    },
+    root: {
+      tags: ["bone", "key"],
+      ports: "NS",
+      power: 0,
+      text: "Behind: play one more card.",
+      effects: [fx.extraPlay(1, { when: behind })],
+    },
+  }),
+  ...lesser("Sickle", {
+    ember: {
+      tags: ["thorn", "ash"],
+      ports: "EW",
+      power: 0,
+      text: "4th+ on the path: destroy an enemy card.",
+      effects: [fx.destroy(one("enemy"), { when: pathPosition(4) })],
+    },
+    root: {
+      tags: ["thorn", "bone"],
+      ports: "NS",
+      power: 1,
+      text: "4th+ on the path: flip an enemy card face down.",
+      effects: [fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(4) })],
+    },
+  }),
 ];
 
 // ---------------------------------------------------------------------------
@@ -543,7 +618,7 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["crown", "bone"],
     ports: "EW",
     power: 0,
-    text: "Enemy constellations have -1 power. 2nd+ on the path: your opponent discards a random hand card.",
+    text: "Enemy constellations have -1 power. 2nd+ on the path: your opponent discards a card.",
     effects: [fx.discard(1, { when: pathPosition(2) })],
     statics: [{ type: "power", side: "enemy", n: -1 }],
   }),
@@ -562,15 +637,15 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["key", "crown"],
     ports: "NS",
     power: 0,
-    text: "2nd+ on the path: play two more cards. Always flip this face down afterwards.",
-    effects: [fx.extraPlay(2, { when: pathPosition(2) }), fx.flip("down", self)],
+    text: "Ends a path of 4+: play two more cards, then flip this face down.",
+    effects: [fx.extraPlay(2, { when: endsPath(4) }), fx.flip("down", self, { when: endsPath(4) })],
   }),
   major("The Sleeper Beneath", {
     tags: ["dream", "serpent"],
     ports: "ES",
     power: 0,
-    text: "2nd+ on the path: flip an enemy card face down. Reveal: flip three enemy cards face down.",
-    effects: [fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(2) })],
+    text: "3rd+ on the path: flip an enemy card face down. Reveal: flip three enemy cards face down.",
+    effects: [fx.flip("down", one("enemy", { face: "up" }), { when: pathPosition(3) })],
     reveal: [
       fx.flip("down", one("enemy", { face: "up" })),
       fx.flip("down", one("enemy", { face: "up" })),
@@ -581,8 +656,8 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["mirror", "eye"],
     ports: "NS",
     power: 1,
-    text: "Swap two enemy cards.",
-    effects: [fx.swap("enemy")],
+    text: "2nd+ on the path: swap two enemy cards.",
+    effects: [fx.swap("enemy", { when: pathPosition(2) })],
     reversedText: "Swap two of your cards. Draw a card.",
     reversed: [fx.swap("own"), fx.draw(1)],
   }),
@@ -590,15 +665,18 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["bone", "eye"],
     ports: "W",
     power: 0,
-    text: "Search your deck for any card and put it in your hand, then draw a card.",
-    effects: [fx.search(null), fx.draw(1)],
+    text: "Search your deck for any card and draw a card. Always flip this face down afterwards.",
+    effects: [fx.search(null), fx.draw(1), fx.flip("down", self)],
   }),
   major("The Thousand Eyes", {
     tags: ["eye", "salt"],
     ports: "NEW",
     power: 0,
-    text: "3rd+ on the path: put a sigil on every card in this constellation.",
-    effects: [fx.mark(all("own", "constellation"), 1, { when: pathPosition(3) })],
+    text: "Ends a path of 4+: put a sigil on every card in this constellation, then flip this face down.",
+    effects: [
+      fx.mark(all("own", "constellation"), 1, { when: endsPath(4) }),
+      fx.flip("down", self, { when: endsPath(4) }),
+    ],
   }),
   major("The Tidemother", {
     tags: ["water", "moon", "serpent"],
@@ -635,15 +713,15 @@ const MAJOR: ReadonlyArray<CardDef> = [
     tags: ["eye", "salt"],
     ports: "NS",
     power: 0,
-    text: "2nd+ on the path: destroy each face-down enemy card in this column.",
-    effects: [fx.destroy(all("enemy", "column", { face: "down" }), { when: pathPosition(2) })],
+    text: "2nd+ on the path: destroy each face-down enemy card in this row or column.",
+    effects: [fx.destroy(all("enemy", "cross", { face: "down" }), { when: pathPosition(2) })],
   }),
   major("The Buried Road", {
     tags: ["key", "bone"],
     ports: "NESW",
     power: 1,
-    text: "Your links pass through your face-down cards.",
-    effects: [],
+    text: "Your links pass through your face-down cards. Flip one of your cards face down.",
+    effects: [fx.flip("down", one("own", { face: "up", excludeSelf: true }))],
     statics: [{ type: "linkThrough" }],
   }),
   major("The Corner Keeper", {
@@ -652,6 +730,27 @@ const MAJOR: ReadonlyArray<CardDef> = [
     power: 1,
     text: "Put a sigil on each of your corner cards, then ward this.",
     effects: [fx.mark(all("own", "mat", { face: "up", zone: "corner" }), 1), fx.ward(self)],
+  }),
+  major("The Ferryman", {
+    tags: ["water", "bone"],
+    ports: "EW",
+    power: 1,
+    text: "2nd+ on the path: take a card from your void into your hand and play one more card. Flip this face down.",
+    effects: [
+      fx.recover({ when: pathPosition(2) }),
+      fx.extraPlay(1, { when: pathPosition(2) }),
+      fx.flip("down", self, { when: pathPosition(2) }),
+    ],
+  }),
+  major("The Eclipse", {
+    tags: ["moon", "crown"],
+    ports: "NESW",
+    power: 0,
+    text: "Ends a path of 5+: flip down each enemy card in this row or column, then flip this face down.",
+    effects: [
+      fx.flip("down", all("enemy", "cross", { face: "up" }), { when: endsPath(5) }),
+      fx.flip("down", self, { when: endsPath(5) }),
+    ],
   }),
 ];
 
@@ -668,7 +767,7 @@ export const goalText = (goal: Goal) => {
       return `Win if you have ${goal.n}+ constellations of ${goal.size}+ cards each.`;
     case "constellationTag": {
       const tag = goal.tag[0]!.toUpperCase() + goal.tag.slice(1);
-      return `Win if one of your constellations has ${goal.n}+ ${tag} cards (cards tagged ${tag}).`;
+      return `Win if one of your constellations has ${goal.n}+ ${tag} cards.`;
     }
     case "opponentVoid":
       return `Win if your opponent's void holds ${goal.n}+ cards.`;
@@ -677,7 +776,7 @@ export const goalText = (goal: Goal) => {
     case "sigils":
       return `Win if your face-up cards hold ${goal.n}+ sigils in total.`;
     case "constellationColumns":
-      return `Win if one of your constellations spans ${goal.n}+ columns.`;
+      return `Win if a constellation of ${goal.size}+ cards spans all ${goal.n} columns.`;
     case "corners":
       return `Win if a constellation of ${goal.size}+ cards holds all ${goal.n} corners.`;
   }
@@ -695,7 +794,11 @@ const GREAT_WORKS: ReadonlyArray<CardDef> = [
   greatWork("Pilgrim's Road", ["key", "salt"], { type: "pathLength", n: 9 }),
   greatWork("The Sealed Vault", ["salt", "eye"], { type: "sigils", n: 15 }),
   greatWork("The Four Winds", ["bell", "crown"], { type: "corners", n: 4, size: 9 }),
-  greatWork("The Unbroken Horizon", ["eye", "bell"], { type: "constellationColumns", n: 7 }),
+  greatWork("The Unbroken Horizon", ["eye", "bell"], {
+    type: "constellationColumns",
+    n: 8,
+    size: 10,
+  }),
 ];
 
 /** Every card definition, keyed by id. */

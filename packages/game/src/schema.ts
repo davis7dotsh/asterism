@@ -77,6 +77,8 @@ export const Condition = Schema.Union([
   Schema.Struct({ if: Schema.Literal("endsPath"), n: Schema.Int }),
   /** The step onto this card crossed at least `n` empty cells (never the first card or a reveal). */
   Schema.Struct({ if: Schema.Literal("leap"), n: Schema.Int }),
+  /** The opponent has more cards on their mat than you have on yours. */
+  Schema.Struct({ if: Schema.Literal("behind") }),
 ]);
 export type Condition = typeof Condition.Type;
 
@@ -102,8 +104,11 @@ export const Target = Schema.Union([
   Schema.Struct({
     pick: Schema.Literal("all"),
     side: Side,
-    /** `row` / `column`: the line through this card (on the enemy mat, the same row or column index). */
-    scope: Schema.Literals(["constellation", "mat", "row", "column"]),
+    /**
+     * `row` / `column`: the line through this card (on the enemy mat, the same row or column index).
+     * `cross`: both.
+     */
+    scope: Schema.Literals(["constellation", "mat", "row", "column", "cross"]),
     face: Schema.optionalKey(Schema.Literals(["up", "down"])),
     lesser: Schema.optionalKey(Schema.Boolean),
     zone: Schema.optionalKey(Zone),
@@ -120,7 +125,13 @@ const effectBase = {
 export const CardEffect = Schema.Union([
   Schema.Struct({ op: Schema.Literal("draw"), n: Amount, ...effectBase }),
   /** Search your deck for a card (with `tag`, or any card when null), put it in hand, shuffle. */
-  Schema.Struct({ op: Schema.Literal("search"), tag: Schema.NullOr(Tag), ...effectBase }),
+  Schema.Struct({
+    op: Schema.Literal("search"),
+    tag: Schema.NullOr(Tag),
+    /** Draw a card instead when nothing matches. */
+    orDraw: Schema.optionalKey(Schema.Boolean),
+    ...effectBase,
+  }),
   Schema.Struct({ op: Schema.Literal("extraPlay"), n: Schema.Int, ...effectBase }),
   /** You may play `n` cards face down into empty cells of the enemy mat this turn (they stay yours). */
   Schema.Struct({ op: Schema.Literal("hexPlay"), n: Schema.Int, ...effectBase }),
@@ -153,7 +164,14 @@ export const CardEffect = Schema.Union([
   Schema.Struct({ op: Schema.Literal("ward"), target: Target, ...effectBase }),
   /** Put sigils (the only counter in the game) on a card. Each sigil adds 1 power to its constellation. */
   Schema.Struct({ op: Schema.Literal("mark"), target: Target, n: Amount, ...effectBase }),
-  /** Your opponent discards `n` random cards from hand into their void. */
+  /** Take a card from your void into your hand. */
+  Schema.Struct({ op: Schema.Literal("recover"), ...effectBase }),
+  /**
+   * Do what the card before this one on the path does, as if this card did it. Turned into copies
+   * of those effects when the path is invoked; an echo never copies an echo.
+   */
+  Schema.Struct({ op: Schema.Literal("echo"), ...effectBase }),
+  /** Your opponent discards `n` cards of their choice from hand into their void. */
   Schema.Struct({ op: Schema.Literal("discard"), n: Schema.Int, ...effectBase }),
 ]);
 export type CardEffect = typeof CardEffect.Type;
@@ -181,8 +199,12 @@ export const Goal = Schema.Union([
   Schema.Struct({ type: Schema.Literal("opponentVoid"), n: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("pathLength"), n: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("sigils"), n: Schema.Int }),
-  /** One constellation has face-up cards in `n` distinct columns. */
-  Schema.Struct({ type: Schema.Literal("constellationColumns"), n: Schema.Int }),
+  /** One constellation of `size`+ cards has a face-up card in `n` columns (in every column of a narrower mat). */
+  Schema.Struct({
+    type: Schema.Literal("constellationColumns"),
+    n: Schema.Int,
+    size: Schema.Int,
+  }),
   /** One constellation of `size`+ cards has a face-up card in `n` (all four) corner cells. */
   Schema.Struct({ type: Schema.Literal("corners"), n: Schema.Int, size: Schema.Int }),
 ]);
@@ -218,6 +240,8 @@ export const CardDef = Schema.Struct({
   reversed: Schema.optionalKey(Schema.Array(CardEffect)),
   /** Resolved when its owner flips it face up. */
   reveal: Schema.optionalKey(Schema.Array(CardEffect)),
+  /** Resolved for its owner when an effect destroys it. Draws only: it never asks for a choice. */
+  lost: Schema.optionalKey(Schema.Array(CardEffect)),
   statics: Schema.optionalKey(Schema.Array(Static)),
   /** Great Works only. */
   goal: Schema.optionalKey(Goal),
@@ -260,6 +284,17 @@ export const RulesConfig = Schema.Struct({
    * Optional on the wire so states saved before it existed still decode.
    */
   sigilCap: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
+  /**
+   * Resonance: the last card of an invoked path of at least this many cards resolves a second time,
+   * harm excepted. 0 = never.
+   */
+  resonance: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  /** Most invokes per turn that may be a path of a single card. 0 means no limit. */
+  soloInvokes: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  /** Whether each player may, before anything else on their first turn, redraw their hand. */
+  mulligan: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** Offering: once per turn, put two cards from hand under your deck to play one more card. */
+  offering: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 export type RulesConfig = typeof RulesConfig.Type;
 
@@ -300,6 +335,12 @@ export const PlayerState = Schema.Struct({
   pathBonus: Schema.Int,
   /** Longest path this player has invoked this game. */
   longestPath: Schema.Int,
+  /** Whether the offering was made this turn (see `RulesConfig.offering`). */
+  offered: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** Single-card paths invoked this turn (see `RulesConfig.soloInvokes`). */
+  solos: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  /** May still trade their opening hand: only before their first action of the game. */
+  mulligan: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 export type PlayerState = typeof PlayerState.Type;
 
@@ -328,12 +369,27 @@ export const ChooseDeckCardPrompt = Schema.Struct({
   source: CardId,
   op: Schema.String,
   kind: EffectKind,
-  /** Matching cards in your deck (each distinct definition once). */
+  /** Matching cards in your deck, or in your void with `from: "void"` (each definition once). */
   options: Schema.Array(Schema.Struct({ id: CardId, def: DefId })),
+  from: Schema.optionalKey(Schema.Literal("void")),
+});
+/** An enemy effect makes you discard: pick a card from your hand. Skipping leaves it to chance. */
+export const ChooseHandCardPrompt = Schema.Struct({
+  type: Schema.Literal("chooseHandCard"),
+  seat: Seat,
+  source: CardId,
+  op: Schema.String,
+  kind: EffectKind,
+  options: Schema.Array(CardId),
 });
 
 /** A choice the game is waiting on. Every prompt may be skipped. */
-export const Prompt = Schema.Union([ChooseCardPrompt, ChooseCellPrompt, ChooseDeckCardPrompt]);
+export const Prompt = Schema.Union([
+  ChooseCardPrompt,
+  ChooseCellPrompt,
+  ChooseDeckCardPrompt,
+  ChooseHandCardPrompt,
+]);
 export type Prompt = typeof Prompt.Type;
 
 /** One queued effect waiting to resolve. */
@@ -347,6 +403,10 @@ export const Frame = Schema.Struct({
   boost: Schema.Int,
   /** Empty cells crossed by the step onto this card on the path (0 for the first card). */
   gap: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  /** The first frame of a resonating last card's second resolution. */
+  resonates: Schema.optionalKey(Schema.Boolean),
+  /** The first frame of an echo: the card being copied. */
+  echoes: Schema.optionalKey(CardId),
 });
 export type Frame = typeof Frame.Type;
 
@@ -358,6 +418,8 @@ export const Pending = Schema.Struct({
   /** First card chosen by a multi-step effect (move, swap). */
   picked: Schema.NullOr(CardId),
   prompt: Schema.NullOr(Prompt),
+  /** The player skipped every further choice of this invoke. */
+  skipRest: Schema.optionalKey(Schema.Boolean),
 });
 export type Pending = typeof Pending.Type;
 
@@ -403,6 +465,12 @@ export const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal("pickCell"), cell: Cell }),
   /** Decline the open prompt. */
   Schema.Struct({ type: Schema.Literal("skip") }),
+  /** Decline the open prompt and every later choice of this invoke. Effects without a choice still happen. */
+  Schema.Struct({ type: Schema.Literal("skipRest") }),
+  /** Once per turn: put these two cards from your hand under your deck and play one more card. */
+  Schema.Struct({ type: Schema.Literal("offer"), cards: Schema.Tuple([CardId, CardId]) }),
+  /** Before anything else on your first turn: shuffle your hand into your deck and draw as many cards. */
+  Schema.Struct({ type: Schema.Literal("mulligan") }),
   Schema.Struct({ type: Schema.Literal("endTurn") }),
   Schema.Struct({ type: Schema.Literal("concede") }),
 ]);
@@ -423,8 +491,11 @@ export const ActionError = Schema.Struct({
     "BadPath",
     "Spent",
     "PathTooLong",
+    "SoloUsed",
     "BadChoice",
     "BadDeck",
+    "NoMulligan",
+    "NoOffering",
   ]),
   message: Schema.String,
 });
@@ -472,6 +543,14 @@ export const GameEvent = Schema.Union([
     constellation: Schema.Array(CardId),
     power: Schema.Int,
   }),
+  /** The last card of a long path begins to resolve a second time. */
+  ev("resonated", { seat: Seat, card: CardId, def: DefId }),
+  /** A player shuffled their opening hand back and drew `n` new cards. */
+  ev("mulliganed", { seat: Seat, n: Schema.Int }),
+  /** A card starts copying the card before it on the path. */
+  ev("echoed", { seat: Seat, card: CardId, def: DefId, of: CardId }),
+  /** Two cards from a hand went under the deck for one more play. */
+  ev("offered", { seat: Seat, cards: Schema.Array(CardId) }),
   /** An effect step resolved. `targets` are the cards it touched. */
   ev("effect", {
     seat: Seat,
@@ -516,6 +595,7 @@ export const GameEvent = Schema.Union([
   ev("wardBroken", { mat: Seat, card: CardId }),
   ev("marked", { mat: Seat, card: CardId, n: Schema.Int, total: Schema.Int }),
   ev("searched", { seat: Seat, card: CardId, def: Schema.NullOr(DefId) }),
+  ev("recovered", { seat: Seat, card: CardId, def: DefId }),
   ev("extraPlay", { seat: Seat, n: Schema.Int, enemy: Schema.optionalKey(Schema.Boolean) }),
   ev("pathExtended", { seat: Seat, n: Schema.Int }),
   ev("turnEnded", { seat: Seat }),
@@ -551,6 +631,9 @@ export const PublicPlayer = Schema.Struct({
   flips: Schema.Int,
   pathBonus: Schema.Int,
   longestPath: Schema.Int,
+  offered: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  solos: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  mulligan: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   constellations: Schema.Array(ConstellationView),
 });
 export type PublicPlayer = typeof PublicPlayer.Type;

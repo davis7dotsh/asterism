@@ -40,6 +40,10 @@ const did = (op: string, n: number) => {
       return `ward ${n === 1 ? "a card" : cards(n)}`;
     case "mark":
       return `sigils on ${n === 1 ? "a card" : cards(n)}`;
+    case "recover":
+      return "take a card back from the void";
+    case "echo":
+      return "repeat the card before it";
     case "discard":
       return `discard ${cards(n)} from hand`;
   }
@@ -75,6 +79,10 @@ const noun = (op: string) => {
       return "ward";
     case "mark":
       return "sigil";
+    case "recover":
+      return "card from the void";
+    case "echo":
+      return "echo";
     case "discard":
       return "discard";
   }
@@ -87,6 +95,10 @@ const nothing = (op: string) => {
       return "no matching card in the deck";
     case "discard":
       return "the opponent's hand is empty";
+    case "recover":
+      return "the void is empty";
+    case "echo":
+      return "nothing to repeat";
     case "swap":
       return "too few cards to swap";
     case "move":
@@ -100,11 +112,13 @@ const nothing = (op: string) => {
 
 /** The clause of a condition that did not hold, in card words. */
 const unmet = (c: Condition) =>
-  c.if === "endsPath"
-    ? `did not end a path of ${c.n}+`
-    : c.if === "leap"
-      ? `no leap of ${c.n}+ onto it`
-      : `not ${ordinal(c.n)}+ on the path`;
+  c.if === "behind"
+    ? "not behind"
+    : c.if === "endsPath"
+      ? `did not end a path of ${c.n}+`
+      : c.if === "leap"
+        ? `no leap of ${c.n}+ onto it`
+        : `not ${ordinal(c.n)}+ on the path`;
 const ordinal = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
 const skipped = (e: Extract<GameEvent, { type: "skipped" }>, src: string, ids: string) => {
@@ -133,6 +147,8 @@ const VERBS = new Set([
   "ends",
   "wins",
   "takes",
+  "offers",
+  "redraws",
   "skips",
 ]);
 
@@ -215,6 +231,16 @@ const eventLine = (e: GameEvent, nameOf: (card: string) => string) => {
       return e.enemy
         ? `  ${who(e.seat)} may play ${e.n === 1 ? "a card" : cards(e.n)} face down on the enemy mat this turn`
         : `  ${who(e.seat)} may play ${e.n} more card${e.n === 1 ? "" : "s"} this turn`;
+    case "resonated":
+      return `  ${name(e.def)} resonates and resolves again`;
+    case "echoed":
+      return `  ${name(e.def)} echoes ${nameOf(e.of)}`;
+    case "offered":
+      return `${who(e.seat)} offers ${cards(e.cards.length)} for one more play`;
+    case "recovered":
+      return `  ${who(e.seat)} takes ${name(e.def)} back from the void`;
+    case "mulliganed":
+      return `${who(e.seat)} redraws the opening hand (${cards(e.n)})`;
     case "pathExtended":
       return `  ${who(e.seat)} may invoke a path ${cards(e.n)} longer next`;
     case "turnEnded":
