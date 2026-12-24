@@ -1,13 +1,17 @@
 <!--
-  One player's score line above their mat: name, hand / deck / void counts, the Great Work's
-  goal, and how close they are to it. Same shape on both sides. Fixed size; contents change,
-  the box never does.
+  One player's score bar: the painting of their Great Work, their name, what they hold, their
+  goal, and the race to it as a chain of stars that fill. On wide windows the two bars mirror
+  each other, so both chains run toward the middle, where the two scores face off. Fixed size;
+  contents change, the box never does.
 -->
 <script lang="ts">
-  import { getCard, type Seat } from "@asterism/game";
+  import { getCard, goalTextOn, type Seat } from "@asterism/game";
+  import { PAINTED, paintedName } from "@asterism/card-art";
+  import { paintedUrl } from "@asterism/card-art/CardFace.svelte";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { terms } from "#lib/terms.svelte.ts";
   import { FOCUS, ICONS } from "#lib/game/marks.ts";
+  import { ARCH, goalFor, goalPhrase, pipChain, raceOf } from "#lib/game/hud.ts";
 
   let {
     table,
@@ -15,35 +19,86 @@
     width,
     height,
     compact = false,
-  }: { table: Table; seat: Seat; width: number; height: number; compact?: boolean } = $props();
+    mirrored = false,
+  }: {
+    table: Table;
+    seat: Seat;
+    width: number;
+    height: number;
+    compact?: boolean;
+    /** Painting on the right, score on the left. */
+    mirrored?: boolean;
+  } = $props();
 
   let view = $derived(table.shown!);
   let p = $derived(view.players[seat]);
-  let gw = $derived(getCard(p.greatWork));
+  let greatWork = $derived(p.greatWork);
+  let gw = $derived(getCard(greatWork));
   let info = $derived(table.session.seats[seat]);
   let active = $derived(view.winner === null && view.active === seat);
   let won = $derived(view.winner === seat);
-  let pct = $derived(Math.min(1, p.progress.current / Math.max(1, p.progress.target)));
+  let mine = $derived(seat === table.bottom);
+  let race = $derived(raceOf(view, seat));
+  let current = $derived(race.current);
+  let target = $derived(race.target);
   let name = $derived(table.seatName(seat));
   let card = $derived({ def: gw.id, reversed: false, faceDown: false, over: seat });
+  let text = $derived(goalTextOn(view.config, greatWork));
 
-  /** A long goal is set a little smaller so it is never cut off (wide table only; the box is fixed). */
-  let goalSize = $derived(
-    compact ? null : Math.max(11.5, Math.min(15, (width - 140) / (gw.text.length * 0.5))),
-  );
+  let art = $derived.by(() => {
+    const key = paintedName(gw);
+    return key ? { url: paintedUrl(key, "sm"), at: PAINTED[key]?.focus ?? ([0.5, 0.5] as const) } : null;
+  });
+
+  // The row beside the painting and the score, in the bar's own pixels.
+  let mid = $derived(width - (compact ? 34 + 66 + 16 : 42 + 92 + 26));
+  let chainH = $derived(compact ? 13 : 16);
+  let chain = $derived(pipChain(target, mid, chainH, seat + 1));
+  let filled = $derived(Math.min(current, target));
+
+  /** The sentence is never cut off: it is set as small as it must be to fit on its line. */
+  const fitted = (node: HTMLElement) => {
+    void text;
+    void mid;
+    const span = node.firstElementChild;
+    if (!(span instanceof HTMLElement)) return;
+    span.style.fontSize = "";
+    const w = span.offsetWidth;
+    if (w > node.clientWidth && w > 0)
+      span.style.fontSize = `${Math.max(9.5, (parseFloat(getComputedStyle(span).fontSize) * node.clientWidth) / w - 0.1)}px`;
+  };
 
   const ZONES = ["Hand", "Deck", "Void"] as const;
-  /** A short score line keeps its room for the name: the zone icons go without their words. */
-  let terse = $derived(compact || width < 540);
+  const TITLES = {
+    Hand: "Cards in hand",
+    Deck: "Cards left in the deck",
+    Void: "The void: destroyed and discarded cards",
+  } as const;
   let counts = $derived([p.handCount, p.deckCount, p.void.length]);
+  /** Your own hand is on the table: cards fly to it, not to its count here. */
+  let zoneOf = $derived((label: (typeof ZONES)[number]) =>
+    label === "Hand" && seat === table.seat ? undefined : `${label.toLowerCase()}:${seat}`,
+  );
 </script>
 
 <div
-  class={["head", { compact, active, won }]}
+  class={["head", { compact, mirrored, active, won, mine, close: race.close }]}
   style:width="{width}px"
   style:height="{height}px"
   data-seat={seat}
 >
+  <button
+    type="button"
+    class="work"
+    aria-label="{terms.greatWork}: {gw.name}. {text}"
+    onclick={() => table.pin(card)}
+    onpointerenter={(e) => e.pointerType !== "touch" && table.peek(card)}
+    onpointerleave={() => table.unpeek()}
+  >
+    {#if art}<img src={art.url} alt="" draggable="false" style:object-position="{art.at[0] * 100}% {art.at[1] * 100}%" />{/if}
+    <svg viewBox="0 0 38 54" aria-hidden="true"><path d={ARCH.line} class="key" /><path d={ARCH.line} /><path d={ARCH.inner} class="thin" /></svg>
+  </button>
+
   <div class="main">
     <div class="who">
       <!-- Whose turn it is: a lit star by the name of the player to move. Its place is kept on both sides. -->
@@ -58,31 +113,27 @@
       {#if !info.present}<span class="away">Away</span>{/if}
       <ul class="zones">
         {#each ZONES as label, i (label)}
-          <li title={label === "Void" ? "The void: destroyed and discarded cards" : label}>
+          <li title={TITLES[label]} data-zone={zoneOf(label)}>
             <svg viewBox="0 0 22 22" aria-hidden="true"><path d={ICONS[label].d} /><path d={ICONS[label].again} class="again" /></svg>
-            <b>{counts[i]}</b>
-            <span class={{ hide: terse }}>{label}</span>
-            {#if terse}<span class="sr">{label}</span>{/if}
+            {#key counts[i]}<b>{counts[i]}</b>{/key}
+            <span class="sr">{label}</span>
           </li>
         {/each}
       </ul>
     </div>
-    <button
-      type="button"
-      class="goal"
-      style:font-size={goalSize ? `${goalSize}px` : null}
-      aria-label="{terms.greatWork}: {gw.name}. {gw.text}"
-      onclick={() => table.pin(card)}
-      onpointerenter={() => table.peek(card)}
-      onpointerleave={() => table.unpeek()}
-    >
-      {gw.text}
-    </button>
+    <p class="goal" {@attach compact ? null : fitted}><span>{compact ? goalPhrase(goalFor(view, seat), view.config) : text}</span></p>
+    <svg class="chain" width={mid} height={chainH} viewBox="0 0 {mid} {chainH}" aria-hidden="true">
+      {#each chain.links as d, i (i)}
+        <path {d} class={["bond", { on: i + 1 < filled }]} pathLength="1" />
+      {/each}
+      {#each chain.pips as pip, i (i)}
+        <path d={pip.d} class={["pip", { on: i < filled, next: race.close && i >= filled }]} style:transform-origin="{pip.x}px 50%" />
+      {/each}
+    </svg>
   </div>
 
-  <div class="score" role="img" aria-label="{terms.greatWork} progress: {p.progress.current} of {p.progress.target}">
-    <span class="num">{p.progress.current}<small>/{p.progress.target}</small></span>
-    <span class="meter"><i style:transform="translateX({(pct - 1) * 100}%)"></i></span>
+  <div class="score" role="img" aria-label="{terms.greatWork} progress: {current} of {target}">
+    {#key current}<span class="num">{current}</span>{/key}<small>/{target}</small>
   </div>
 </div>
 
@@ -92,45 +143,130 @@
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 18px;
-    padding: 0 4px 4px 6px;
+    gap: 10px;
+    padding: 0 8px 0 4px;
     color: var(--ink);
+    /* Whose bar it is: the ground of their cloth, oxblood or indigo, ruled in gold along the foot. */
+    background: var(--px-tooth), var(--tx-paper-oxblood), #220b14;
+    border-radius: 6px 6px 0 0;
   }
-  /* The active side is lit: gold laid in lightly behind it, pressed firmer along the foot,
-     where it runs into the glowing edge of the mat under it. */
+  .mine {
+    background: var(--px-tooth), var(--tx-paper-indigo), #0f1136;
+  }
+  .mirrored {
+    flex-direction: row-reverse;
+    padding: 0 4px 0 8px;
+  }
+  .head::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -3px;
+    height: 6px;
+    background: var(--px-rule) 0 50% / auto 6px repeat-x;
+    opacity: 0.75;
+    pointer-events: none;
+  }
+  /* The active side is lit: gold laid in lightly, pressed firmer along the foot. */
   .head::before {
     content: "";
     position: absolute;
-    /* It stops short of the score, which keeps quiet dark paper round its bar. */
-    inset: -6px 118px -4px -6px;
-    z-index: -1;
+    inset: 0;
     background: var(--tx-wash-gold) 0 100% repeat-x;
+    border-radius: inherit;
     opacity: 0;
     transition: opacity 400ms;
+    pointer-events: none;
   }
-  .active::before,
+  .active::before {
+    opacity: 0.55;
+  }
   .won::before {
     opacity: 1;
   }
+  .head > * {
+    position: relative;
+  }
+
+  .work {
+    flex: none;
+    position: relative;
+    width: 38px;
+    height: 54px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: help;
+  }
+  .work img {
+    position: absolute;
+    inset: 3px 3px 3px 3px;
+    width: 32px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 16px 16px 2px 2px;
+  }
+  .work svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: var(--gold);
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+  }
+  .work .key {
+    stroke: #05040c;
+    stroke-width: 4;
+  }
+  .work .thin {
+    stroke: #fff3cf;
+    stroke-width: 0.6;
+    opacity: 0.55;
+  }
+  .work:hover svg {
+    stroke: var(--gold-hi);
+  }
+  .work::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 24px 24px 8px 8px;
+    box-shadow:
+      0 0 10px 2px #ffb04a,
+      inset 0 0 10px 1px #ffb04a88;
+    opacity: 0;
+    transition: opacity 500ms;
+    pointer-events: none;
+  }
+  .close .work::after,
+  .won .work::after {
+    opacity: 0.8;
+  }
+
   .main {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0;
   }
   .who {
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 24px;
+    gap: 8px;
+    height: 23px;
     white-space: nowrap;
+  }
+  .mirrored .who {
+    flex-direction: row-reverse;
   }
   .turn {
     flex: none;
-    width: 26px;
-    height: 26px;
-    margin: -2px -2px 0 -4px;
+    width: 24px;
+    height: 24px;
+    margin: 0 -2px 0 -4px;
     opacity: 0.16;
     filter: grayscale(1);
     transition:
@@ -161,35 +297,18 @@
   .turn.on {
     opacity: 1;
     filter: drop-shadow(0 0 5px #ffd66b) drop-shadow(0 0 12px #ffb93bcc);
-    animation: lit 2.2s ease-in-out infinite;
   }
   .turn.on svg {
     animation: wheel 9s linear infinite;
-  }
-  @keyframes lit {
-    50% {
-      scale: 1.22;
-      filter: drop-shadow(0 0 8px #ffe08a) drop-shadow(0 0 20px #ffb93b);
-    }
   }
   @keyframes wheel {
     to {
       rotate: 360deg;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .turn.on,
-    .turn.on svg {
-      animation: none;
-    }
-  }
-  .compact .turn {
-    width: 20px;
-    height: 20px;
-  }
   .name {
     font-family: var(--font-serif);
-    font-size: 25px;
+    font-size: 24px;
     line-height: 1;
     font-weight: 600;
     color: var(--ink);
@@ -213,18 +332,20 @@
     padding: 0;
     list-style: none;
     display: flex;
-    gap: 14px;
-    font-size: 14px;
+    gap: 10px;
     color: var(--ink-soft);
+  }
+  .mirrored .zones {
+    margin: 0 auto 0 0;
   }
   .zones li {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 3px;
   }
   .zones svg {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     fill: none;
     stroke: var(--gold);
     stroke-width: 1.5;
@@ -235,17 +356,21 @@
     stroke-width: 0.9;
     opacity: 0.5;
   }
-  /* Two digits of room, so 9 → 10 never nudges the chips beside it. */
+  /* Two digits of room, so 9 → 10 never nudges the counts beside it. */
   .zones b {
     min-width: 2ch;
-    text-align: right;
-    font-size: 17px;
+    text-align: left;
+    font-size: 16px;
     font-weight: 600;
     color: #fff;
     font-variant-numeric: tabular-nums;
+    animation: tick 320ms cubic-bezier(0.3, 1.6, 0.5, 1);
   }
-  .hide {
-    display: none;
+  @keyframes tick {
+    from {
+      scale: 1.45;
+      color: #ffe9a8;
+    }
   }
   .sr {
     position: absolute;
@@ -254,85 +379,163 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* One line on both sides, always: just the goal. The Great Work's name and card are a hover away. */
   .goal {
-    font: inherit;
-    font-size: 15px;
-    line-height: 20px;
-    text-align: left;
+    margin: 0;
+    height: 16px;
+    font-size: 13px;
+    line-height: 16px;
     color: var(--ink);
-    background: none;
-    border: 0;
-    padding: 0;
-    cursor: help;
-    height: 20px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
+  .goal span {
+    display: inline-block;
+  }
+  .mirrored .goal {
+    text-align: right;
+  }
+
+  /* One star for each step; the ones done are gold, joined by a gold line. */
+  .chain {
+    display: block;
+    overflow: visible;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .mirrored .chain {
+    transform: scaleX(-1);
+  }
+  .bond {
+    stroke: #cdbb8f;
+    stroke-width: 1.1;
+    opacity: 0.28;
+    transition:
+      opacity 300ms,
+      stroke 300ms,
+      stroke-width 300ms;
+  }
+  .bond.on {
+    stroke: #ffd37a;
+    stroke-width: 2;
+    opacity: 1;
+  }
+  .pip {
+    stroke: #cdbb8f;
+    stroke-width: 1.1;
+    fill: #0b0820;
+    opacity: 0.6;
+    transition:
+      fill 300ms,
+      stroke 300ms,
+      opacity 300ms;
+  }
+  .pip.on {
+    fill: #ffd37a;
+    stroke: #fff3cf;
+    opacity: 1;
+    animation: pop 460ms cubic-bezier(0.3, 1.7, 0.5, 1);
+  }
+  @keyframes pop {
+    from {
+      scale: 0.2;
+    }
+    45% {
+      scale: 1.7;
+    }
+  }
+  .close .pip.on,
+  .close .bond.on {
+    stroke: #ffb04a;
+  }
+  .close .pip.on {
+    fill: #ffb04a;
+  }
+  /* The last steps, when that is all there is left: they breathe, and nothing else on the bar does. */
+  .pip.next {
+    stroke: #ffb04a;
+    fill: #5a3208;
+    opacity: 1;
+    animation: breathe 1.8s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    50% {
+      fill: #c9761a;
+      scale: 1.22;
+    }
+  }
+  .won .pip.on {
+    fill: #fff3cf;
+  }
+
   .score {
     flex: none;
-    width: 104px;
+    width: 92px;
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
+    align-items: baseline;
+    justify-content: flex-end;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .mirrored .score {
+    justify-content: flex-start;
   }
   .num {
-    font-size: 36px;
+    display: inline-block;
+    font-family: var(--font-serif);
+    font-variant-numeric: lining-nums tabular-nums;
+    font-size: 54px;
     line-height: 0.9;
     font-weight: 700;
     color: #fff;
-    font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
+    transform-origin: 50% 70%;
+    animation: gain 520ms cubic-bezier(0.3, 1.5, 0.5, 1);
   }
-  .num small {
-    font-size: 22px;
+  @keyframes gain {
+    from {
+      scale: 1.5;
+      color: #ffe9a8;
+    }
+  }
+  .score small {
+    font-size: 21px;
     font-weight: 500;
     color: var(--ink-dim);
     margin-left: 2px;
   }
-  /* Progress is gold coloured in along a bar: a few light strokes where it is still to come. */
-  .meter {
-    display: block;
-    width: 100%;
-    height: 7px;
-    /* A dark ground of its own, a little wider than the bar, so the lit score line never runs into it. */
-    background: var(--tx-meter-track) 0 50% / auto 100% repeat-x #0b0820;
-    outline: 3px solid #0b0820;
-    overflow: hidden;
-  }
-  .meter i {
-    display: block;
-    width: 100%;
-    height: 100%;
-    background: var(--tx-meter-fill) 0 50% / auto 100% repeat-x #d9b662;
-    transition: transform 500ms ease;
-  }
-  .won .meter i {
-    background: var(--tx-meter-won) 0 50% / auto 100% repeat-x #f6e6b4;
+  .close .num,
+  .won .num {
+    color: #ffc46b;
+    text-shadow:
+      0 0 14px #ff9a2ecc,
+      0 0 3px #7a3a00;
   }
 
   .compact {
-    gap: 10px;
-    padding: 0 2px 4px;
+    gap: 8px;
+    padding: 0 6px 0 2px;
   }
-  .compact::before {
-    right: 70px;
+  .compact .work {
+    width: 34px;
+    height: 48px;
   }
-  .compact .main {
-    gap: 1px;
+  .compact .work img {
+    width: 28px;
+    height: 42px;
   }
   .compact .who {
     height: 20px;
     gap: 6px;
   }
+  .compact .turn {
+    width: 19px;
+    height: 19px;
+  }
   .compact .name {
-    font-size: 18px;
+    font-size: 19px;
   }
   .compact .zones {
-    gap: 7px;
-    font-size: 13px;
+    gap: 6px;
   }
   .compact .zones svg {
     width: 15px;
@@ -340,30 +543,33 @@
   }
   .compact .zones b {
     font-size: 14px;
-    min-width: 0;
   }
   .compact .goal {
     font-size: 13px;
-    line-height: 16px;
-    height: 16px;
+    line-height: 14px;
+    height: 14px;
   }
   .compact .score {
-    width: 62px;
-    gap: 3px;
+    width: 66px;
   }
   .compact .num {
-    font-size: 24px;
+    font-size: 36px;
   }
-  .compact .num small {
-    font-size: 14px;
-  }
-  .compact .meter {
-    height: 4px;
+  .compact .score small {
+    font-size: 15px;
   }
   @media (prefers-reduced-motion: reduce) {
-    .meter i,
+    .turn.on svg,
+    .zones b,
+    .pip.on,
+    .pip.next,
+    .num {
+      animation: none;
+    }
+    .head::before,
     .name,
-    .head::before {
+    .pip,
+    .bond {
       transition: none;
     }
   }

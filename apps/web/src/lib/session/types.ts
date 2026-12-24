@@ -36,12 +36,20 @@ export interface GameSession {
   readonly error: string | null;
   /** Send an action; settles when the server has answered. Errors come back through `error`, never as throws. */
   act(action: Action): Promise<void>;
-  /** Receive every batch from now on, starting with a resync of the current view. */
-  subscribe(fn: (batch: Batch) => void): () => void;
+  /**
+   * Receive every batch from now on, starting with a resync of the current view. A listener may
+   * return a promise that settles once it has shown the batch: a bot waits for it before moving on.
+   */
+  subscribe(fn: (batch: Batch) => Promise<void> | void): () => void;
   /** Start a fresh game with the same setup, once the current one is over. */
   rematch(): void;
   /** You asked for a rematch and are waiting on the other player. */
   readonly rematchPending: boolean;
-  /** After a game: go back to the deck and rules before the rematch (rooms). */
+  /** After a game: go back to the deck and rules before the next one. */
   readonly changeSetup?: () => void;
+  /** Your last move, while it can still be taken back (practice only). */
+  readonly undoable?: Action | null;
+  undo?(): void;
+  /** What a good player would do now (practice only). */
+  hint?(): Promise<Action | null>;
 }

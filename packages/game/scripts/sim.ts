@@ -1,7 +1,7 @@
 /**
  * Bot-vs-bot simulation across every preset deck pairing.
  *
- *   vp run sim                         # 20 games per ordered pairing, heuristic bots
+ *   vp run sim                         # 20 games per ordered pairing, sharp bots
  *   vp run sim -- --games 50 --bot random
  *   vp run sim -- --log 7 --decks orrery,unmaking   # print one full game log for seed 7
  *   vp run sim -- --rules resolution=end,cols=6,rows=4
@@ -24,7 +24,8 @@ import {
   type PresetDeck,
   type RulesConfig,
   CARDS,
-  createHeuristicBot,
+  BOT_LEVELS,
+  botFor,
   CARD_LIST,
   PRESET_DECKS,
   actingSeat,
@@ -32,7 +33,6 @@ import {
   createGame,
   describeEvent,
   goalProgress,
-  heuristicBot,
   legalActions,
   MAT_PRESETS,
   makeRules,
@@ -46,14 +46,14 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const games = Number(flag("games") ?? 20);
-const botNamed = (name: string | undefined): Bot =>
-  name === "random"
-    ? randomBot
-    : name === "rush"
-      ? createHeuristicBot({ threat: 0 })
-      : heuristicBot;
+const botNamed = (name = "sharp"): Bot => {
+  if (name === "random") return randomBot;
+  const level = BOT_LEVELS.find((l) => l === name);
+  if (!level) throw new Error(`no bot ${name}: use random, ${BOT_LEVELS.join(", ")}`);
+  return botFor(level);
+};
 const bot = botNamed(flag("bot"));
-// --vs rush: seat 1 is played by another bot (rush = only builds its own Great Work).
+// --vs steady: seat 1 is played by another bot.
 const bot2 = flag("vs") ? botNamed(flag("vs")) : bot;
 const logSeed = flag("log");
 const parseRules = (s: string | undefined) => {
@@ -387,7 +387,7 @@ if (args.includes("--json")) {
   process.exit(0);
 }
 console.log(
-  `\n${t.total} games, ${games} per ordered pairing, bot=${flag("bot") ?? "heuristic"}, ${took}`,
+  `\n${t.total} games, ${games} per ordered pairing, bot=${flag("bot") ?? "sharp"}, ${took}`,
 );
 console.log(`rules: ${JSON.stringify(rules)}\n`);
 console.log(
@@ -413,7 +413,7 @@ console.log(
   `\nturns per player: avg ${mean(t.lengths).toFixed(1)}, min ${Math.min(...t.lengths)}, median ${quantile(t.lengths, 0.5)}, p10 ${quantile(t.lengths, 0.1)}, p90 ${quantile(t.lengths, 0.9)}`,
 );
 console.log(
-  `turn cap draws: ${pct(t.draws, t.total)}   stalls: ${t.stalls}   first player wins: ${pct(t.firstWins, t.total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "heuristic"} vs P2 ${flag("vs")})` : ""}`,
+  `turn cap draws: ${pct(t.draws, t.total)}   stalls: ${t.stalls}   first player wins: ${pct(t.firstWins, t.total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "sharp"} vs P2 ${flag("vs")})` : ""}`,
 );
 console.log(
   `drama: ${(t.leadChanges / t.total).toFixed(1)} lead changes/game, loser at ${pct(mean(t.loser), 1)} of their goal, ${pct(t.loser.filter((x) => x >= 0.75).length, t.loser.length)} of games lost at 75%+`,

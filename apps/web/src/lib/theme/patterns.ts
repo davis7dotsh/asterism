@@ -140,36 +140,37 @@ export const starChart = (ink: string, size = 520, seed = 7) => {
   );
 };
 
-/** Diamond lattice ruled by hand, with a small sigil at every crossing. */
-export const sigilLattice = (ink: string, s = 56) => {
-  const r = rng(s * 3 + 1);
-  const n = 3;
-  const w = s * n;
-  let lattice = "";
-  for (let i = -n; i <= n; i++) {
-    lattice += stroke(r, i * s, 0, i * s + w, w, 0.5, 40, true);
-    lattice += stroke(r, i * s + w, 0, i * s, w, 0.5, 40, true);
-  }
-  let rings = "";
+/**
+ * The night behind the figures: small stars only, no two joined. A mat wears this one, because
+ * there a line between two stars means a link between two cards.
+ */
+export const starField = (ink: string, size = 460, seed = 7) => {
+  const r = rng(seed);
+  let stars = "";
   let dots = "";
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const cx = x * s + s / 2 + (r() - 0.5);
-      const cy = y * s + s / 2 + (r() - 0.5);
-      const rad = 4.2 + r() * 0.6;
-      rings +=
-        `M${(cx - rad).toFixed(1)} ${cy.toFixed(1)}a${rad.toFixed(1)} ${(rad * (0.92 + r() * 0.16)).toFixed(1)} 0 1 1 ${(rad * 0.3).toFixed(1)} ${(rad * 0.9).toFixed(1)}` +
-        starPath(r, cx, cy, 8, 4);
-      dots += `M${x * s} ${y * s}h.1`;
-    }
+  for (let i = Math.round((size * size) / 4600); i > 0; i--) {
+    const x = r() * size;
+    const y = r() * size;
+    if (r() > 0.78) stars += starPath(r, x, y, 1.7 + r() * 2);
+    else
+      dots += `M${x.toFixed(1)} ${y.toFixed(1)}l${(r() - 0.5).toFixed(1)} ${(r() - 0.5).toFixed(1)}`;
+  }
   return svgUrl(
-    w,
-    w,
-    `<defs>${tooth(r, "t", w, w, 0.35)}</defs><g mask='url(#t)' fill='none' stroke='${ink}' stroke-linecap='round'>` +
-      `<path d='${lattice}' stroke-width='.9' opacity='.3'/><path d='${rings}' stroke-width='1' opacity='.5'/>` +
-      `<path d='${dots}' stroke-width='3.4' opacity='.55'/></g>`,
+    size,
+    size,
+    `<g fill='none' stroke='${ink}' stroke-linecap='round'><path d='${stars}' stroke-width='1' opacity='.42'/>` +
+      `<path d='${squeeze(dots)}' stroke-width='1.4' opacity='.34'/></g>`,
   );
 };
+
+/** The threads of the cloth itself: a fine twill, a light thread and its shadow, too small to count. */
+const twill = (light: string) =>
+  svgUrl(
+    6,
+    6,
+    `<g fill='none' stroke-width='1'><path d='M-1 4L4 -1M2 7L7 2' stroke='${light}' opacity='.13'/>` +
+      `<path d='M-1 7L7 -1M-1 1L1 -1M5 7L7 5' stroke='#000' opacity='.2'/></g>`,
+  );
 
 /** Moon phases in a row, for dividers and seams. */
 export const moonPhases = (ink: string, step = 34, r = 5) => {
@@ -193,37 +194,38 @@ export const moonPhases = (ink: string, step = 34, r = 5) => {
 };
 
 /**
- * Cloth for each seat's mat, as background layers (`weave`, then `pattern`, then `ground`):
- * the ground is the cloth's colour laid in with three pencils, the pattern is ruled over it
- * in gold and the weave is a fine cross-grain.
+ * Cloth for each seat's mat, as background layers (`pattern`, then `weave`, then `ground`):
+ * the ground is the cloth's colour laid in with three pencils, the weave its threads, and the
+ * pattern is worked in the cloth's own colours, never in gold: gold and bone on a mat are the
+ * cards' and the links'.
  */
 export const CLOTHS = [
   {
-    name: "Indigo star chart",
+    name: "Indigo planisphere",
     ground: `${shading(
       [
-        { color: "#2f3691", pressure: 0.5, angle: -32, length: 80, firm: 0.25 },
-        { color: "#5a62d6", pressure: 0.1, angle: -20, length: 70, firm: 0.25 },
-        { color: PENCIL.night, pressure: 0.16, angle: -50, length: 70, firm: 0.3 },
+        { color: "#262c80", pressure: 0.42, angle: -32, length: 80, firm: 0.1 },
+        { color: "#4a52c4", pressure: 0.06, angle: -20, length: 70, firm: 0.15 },
+        { color: PENCIL.night, pressure: 0.14, angle: -50, length: 70, firm: 0.15 },
       ],
       { size: 200, seed: 21, tooth: 0.3 },
-    )}, #161a4a`,
-    pattern: starChart(PAL.gold, 520, 11),
-    weave: hatch("#8e95ff", { pressure: 0.05, angle: 52, seed: 22, size: 120, firm: 0.25 }),
+    )}, #191d55`,
+    pattern: starField("#aab0ff", 460, 11),
+    weave: `${twill("#a4aaff")}, ${hatch("#8e95ff", { pressure: 0.03, angle: 52, seed: 22, size: 120, firm: 0.2 })}`,
     edge: PAL.gold,
   },
   {
-    name: "Oxblood lattice",
+    name: "Oxblood rose",
     ground: `${shading(
       [
-        { color: "#7a1f33", pressure: 0.5, angle: -32, length: 80, firm: 0.25 },
-        { color: "#c2485a", pressure: 0.09, angle: -20, length: 70, firm: 0.25 },
-        { color: PENCIL.night, pressure: 0.16, angle: -50, length: 70, firm: 0.3 },
+        { color: "#6d1b2e", pressure: 0.42, angle: -32, length: 80, firm: 0.1 },
+        { color: "#a83a4e", pressure: 0.05, angle: -20, length: 70, firm: 0.15 },
+        { color: PENCIL.night, pressure: 0.14, angle: -50, length: 70, firm: 0.15 },
       ],
       { size: 200, seed: 23, tooth: 0.3 },
-    )}, #380e19`,
-    pattern: sigilLattice(PAL.goldDeep),
-    weave: hatch("#ff9f8a", { pressure: 0.05, angle: 52, seed: 24, size: 120, firm: 0.25 }),
+    )}, #410f1d`,
+    pattern: starField("#ffa9a0", 460, 29),
+    weave: `${twill("#ffb0a4")}, ${hatch("#ff9f8a", { pressure: 0.03, angle: 52, seed: 24, size: 120, firm: 0.2 })}`,
     edge: PAL.gold,
   },
 ] as const;

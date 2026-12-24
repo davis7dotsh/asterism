@@ -45,9 +45,10 @@ export {
   sightlines,
 } from "./geometry.ts";
 export {
+  BOT_LEVELS,
   type Bot,
-  type HeuristicOptions,
-  createHeuristicBot,
+  type BotLevel,
+  botFor,
   heuristicBot,
   randomBot,
-} from "./bots.ts";
+} from "./bots/index.ts";

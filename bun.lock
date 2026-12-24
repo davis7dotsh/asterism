@@ -55,6 +55,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@asterism/game": "workspace:*",
+        "@fontsource-variable/cormorant-garamond": "^5.3.0",
+        "@fontsource-variable/faustina": "^5.3.0",
       },
       "devDependencies": {
         "playwright": "^1.65.1",
@@ -132,6 +134,8 @@
     "@effect/sql-pg": ["@effect/sql-pg@4.1.5", "", { "peerDependencies": { "effect": "^4.1.5" } }, "sha512-Fs/5EmXykN4vKzWES54aRSLts0jBiQn65Y2jnGq//IX8Qj2McB7+WGYwaGNwxXUq4mXvagGWZPNMO0GefwDpQw=="],
 
     "@fontsource-variable/cormorant-garamond": ["@fontsource-variable/cormorant-garamond@5.3.0", "", {}, "sha512-rgZJ/5w3hi60swAPnrOXpZf5wEH6NTrvm4H8D9Y4b1QIFUqlX14eM3QTMU/eAznjfh0eXpO1QUqsFhiy58aoMg=="],
+
+    "@fontsource-variable/faustina": ["@fontsource-variable/faustina@5.3.1", "", {}, "sha512-6ym7VCcJbCc7bOKMUmRTJFJ6KUlEfzHHz+eqnXUVj4WislluV4UoybP5Nv2Kj6Roqnaaoc7CSpiMTa3kb+7Q/Q=="],
 
     "@fontsource-variable/inter": ["@fontsource-variable/inter@5.3.0", "", {}, "sha512-OupL48va4JNofb97w6NYeF9S7W/kHNKM0Er8Dem5nqi4jeOLrVJDoE8tZEpnMJmtkvNbB1EIPPwHcdkF6b1oUA=="],
 

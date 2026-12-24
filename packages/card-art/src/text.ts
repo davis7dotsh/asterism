@@ -1,101 +1,56 @@
 /**
- * Text layout with Times-metric widths. Every line is emitted with `textLength`, so the
- * layout is identical whichever Times-compatible (or other serif) font the viewer has.
+ * Text layout with the real advance widths of the bundled fonts (`metrics.ts`), so a card wraps
+ * the same on the server, in a script and in the browser, whether or not the fonts have arrived.
  */
+import { ADVANCE } from "./metrics.ts";
 
-export const FONT = "'Times New Roman', Times, 'Liberation Serif', 'Nimbus Roman', serif";
+const TEXT_FAMILY = "'Faustina Variable', 'Source Serif 4', Georgia, 'Times New Roman', serif";
+const NAME_FAMILY =
+  "'Cormorant Garamond Variable', 'Cormorant Garamond', 'Times New Roman', Times, serif";
 
-// Advance widths per 1000 em, Times Roman.
-const W: Record<string, number> = {
-  " ": 250,
-  "!": 333,
-  "'": 180,
-  "’": 333,
-  "(": 333,
-  ")": 333,
-  "+": 564,
-  ",": 250,
-  "-": 333,
-  ".": 250,
-  "/": 278,
-  ":": 278,
-  ";": 278,
-  "?": 444,
-  "×": 564,
-  "·": 250,
-  "—": 1000,
-  A: 722,
-  B: 667,
-  C: 667,
-  D: 722,
-  E: 611,
-  F: 556,
-  G: 722,
-  H: 722,
-  I: 333,
-  J: 389,
-  K: 722,
-  L: 611,
-  M: 889,
-  N: 722,
-  O: 722,
-  P: 556,
-  Q: 722,
-  R: 667,
-  S: 556,
-  T: 611,
-  U: 722,
-  V: 722,
-  W: 944,
-  X: 722,
-  Y: 722,
-  Z: 611,
-  a: 444,
-  b: 500,
-  c: 444,
-  d: 500,
-  e: 444,
-  f: 333,
-  g: 500,
-  h: 500,
-  i: 278,
-  j: 278,
-  k: 500,
-  l: 278,
-  m: 778,
-  n: 500,
-  o: 500,
-  p: 500,
-  q: 500,
-  r: 333,
-  s: 389,
-  t: 278,
-  u: 500,
-  v: 500,
-  w: 722,
-  x: 500,
-  y: 500,
-  z: 444,
-};
+/**
+ * The faces a card is set in. `text` is a sturdy, narrow serif with a tall x-height: at 10px it
+ * is as large to the eye as a wider face at 11, and gets more words on a line. `bold` is its
+ * condition keywords. `name` sets names and tags.
+ */
+export const FACES = {
+  text: { family: TEXT_FAMILY, weight: 520 },
+  bold: { family: TEXT_FAMILY, weight: 750 },
+  name: { family: NAME_FAMILY, weight: 700 },
+} as const;
+export type Face = keyof typeof FACES;
 
-/** Bold runs are about 6% wider in Times. */
-export const measure = (s: string, size: number, bold = false) => {
+/** The SVG's own font: everything that does not say otherwise. */
+export const FONT = FACES.text.family;
+
+/** Width of a run of text at `size`. */
+export const measure = (s: string, size: number, face: Face = "text") => {
+  const widths: Readonly<Record<string, number>> = ADVANCE[face];
   let t = 0;
-  for (const ch of s) t += W[ch] ?? (ch >= "0" && ch <= "9" ? 500 : 520);
-  return (t / 1000) * size * (bold ? 1.06 : 1);
+  for (const ch of s) t += widths[ch] ?? 560;
+  return (t / 1000) * size;
 };
 
 export const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A word with style. Bold words are the condition keywords ("Reveal:", "2nd+ on the path:"). */
-type Word = { readonly t: string; readonly bold: boolean; readonly brk?: boolean };
+/**
+ * A word with style. Bold words are the condition keywords ("Reveal:", "2nd+ on the path:").
+ * `brk` starts a new line; `loss` marks a trigger that fires when the card is lost.
+ */
+type Word = {
+  readonly t: string;
+  readonly bold: boolean;
+  readonly brk?: boolean;
+  readonly loss?: boolean;
+};
 export type Line = ReadonlyArray<Word>;
 
 /**
  * Split effect text into words. A condition ("2nd+ on the path:", "If this ends a path of 3+,")
- * is one unbreakable bold unit. "Reveal:" and "While ..." clauses start a new line, so a separate
- * trigger never reads as part of the invoke effect.
+ * is one unbreakable bold unit. "Reveal:", "When destroyed:" and "While ..." clauses start a new
+ * line, so a separate trigger never reads as part of the invoke effect. A Great Work's "Win" is
+ * bold too: it is what the sentence is about.
  */
 const words = (text: string) => {
   const raw = text.split(/\s+/).filter(Boolean);
@@ -121,10 +76,20 @@ const words = (text: string) => {
     if (opens && w !== "Reveal:" && /^[A-Z0-9]/.test(w)) {
       const end = raw.findIndex((x, k) => k >= i && k < i + 6 && x.endsWith(":"));
       if (end >= 0 && raw.slice(i, end).every((x) => !/[.,]$/.test(x))) {
-        out.push({ t: raw.slice(i, end + 1).join(" "), bold: true });
+        // "When destroyed:" is a trigger of its own, like "Reveal:", not part of the invoke.
+        const loss = w === "When";
+        out.push({
+          t: raw.slice(i, end + 1).join(" "),
+          bold: true,
+          ...(loss ? { loss, brk: out.length > 0 } : {}),
+        });
         i = end;
         continue;
       }
+    }
+    if (w === "Win" && out.length === 0) {
+      out.push({ t: w, bold: true });
+      continue;
     }
     if (w === "Reveal:") {
       out.push({ t: w, bold: true, brk: out.length > 0 });
@@ -146,7 +111,7 @@ const words = (text: string) => {
 
 export const lineWidth = (line: Line, size: number) =>
   line.reduce(
-    (acc, w, i) => acc + measure(w.t, size, w.bold) + (i > 0 ? measure(" ", size) : 0),
+    (acc, w, i) => acc + measure((i > 0 ? " " : "") + w.t, size, w.bold ? "bold" : "text"),
     0,
   );
 
@@ -195,7 +160,20 @@ export const wrap = (text: string, size: number, width: number, firstIndent = 0)
   return out;
 };
 
-/** One `<text>` line with bold runs as tspans and a pinned `textLength`. */
+/** Bold runs of a line as x offsets from the line's left end, for marking under them. */
+export const boldRuns = (line: Line, size: number) => {
+  const out: Array<{ readonly from: number; readonly to: number }> = [];
+  let x = 0;
+  for (const [i, w] of line.entries()) {
+    const face = w.bold ? "bold" : "text";
+    const from = x + (i > 0 ? measure(" ", size, face) : 0);
+    x = from + measure(w.t, size, face);
+    if (w.bold) out.push({ from, to: x });
+  }
+  return out;
+};
+
+/** One centred `<text>` line with its bold runs as tspans, squeezed only if it would overflow. */
 export const textLine = (
   line: Line,
   o: {
@@ -203,25 +181,25 @@ export const textLine = (
     readonly y: number;
     readonly size: number;
     readonly fill: string;
-    readonly anchor?: "start" | "middle" | "end";
-    readonly maxWidth?: number;
-    readonly italic?: boolean;
-    readonly extra?: string;
+    readonly maxWidth: number;
+    /** Ink of the bold runs, and of the ones that fire when the card is lost. */
+    readonly key: string;
+    readonly loss: string;
   },
 ) => {
-  const natural = lineWidth(line, o.size);
-  // Only squeeze when the line would overflow; otherwise the font sets its own width.
   const squeeze =
-    o.maxWidth !== undefined && natural > o.maxWidth
+    lineWidth(line, o.size) > o.maxWidth
       ? ` textLength="${r(o.maxWidth)}" lengthAdjust="spacingAndGlyphs"`
       : "";
   const parts = line
     .map((w, i) => {
       const t = esc((i > 0 ? " " : "") + w.t);
-      return w.bold ? `<tspan font-weight="700">${t}</tspan>` : t;
+      return w.bold
+        ? `<tspan font-weight="${FACES.bold.weight}" fill="${w.loss ? o.loss : o.key}">${t}</tspan>`
+        : t;
     })
     .join("");
-  return `<text x="${r(o.x)}" y="${r(o.y)}" font-size="${o.size}" fill="${o.fill}" text-anchor="${o.anchor ?? "middle"}"${o.italic ? ' font-style="italic"' : ""}${squeeze}${o.extra ?? ""}>${parts}</text>`;
+  return `<text x="${r(o.x)}" y="${r(o.y)}" font-size="${r(o.size)}" font-weight="${FACES.text.weight}" fill="${o.fill}" text-anchor="middle"${squeeze}>${parts}</text>`;
 };
 
 /** Round to 2 decimals for compact output. */

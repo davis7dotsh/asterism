@@ -9,11 +9,11 @@ export const PALETTE = {
   bg: "#0B0910",
   /** Parchment effect box and its ink. */
   paper: "#F6EBD0",
-  paperShade: "#E6D6B0",
+  /** The same parchment at play size, a tone darker so a mat of cards does not glare. */
+  paperPlay: "#EBDDBE",
   paperInk: "#1A110A",
-  paperDim: "#7D705A",
-  /** The inactive effect at medium: set back, but still readable at small sizes. */
-  paperFaint: "#5F5341",
+  /** The effect not in force: set back, but still readable at small sizes. */
+  paperFaint: "#6A5C47",
   gold: "#E8BE5C",
   goldLight: "#FFEBA8",
   goldDeep: "#8C6420",

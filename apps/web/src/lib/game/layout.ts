@@ -4,10 +4,10 @@ import type { Geo } from "./geo.ts";
  * Where everything on the table goes, in logical pixels. The table is laid out once per
  * window size and mat size, then scaled to the window, so nothing moves while playing.
  *
- * Wide windows have a score line per player on top, a stage for the mats, and a bottom band
- * with the turn dock (left) and your hand (right). The stage shows both mats side by side, or
- * one mat alone as large as it goes; only the mats change between views. Tall windows stack
- * the mats.
+ * Wide windows have a score bar per player on top, a stage for the mats, and a shelf along the
+ * foot: what is going on (left), your hand (middle), what you can do about it (right). The stage
+ * shows both mats side by side, or one mat alone as large as it goes; only the mats change
+ * between views. Tall windows stack the mats, with the shelf under them.
  */
 export type Box = {
   readonly x: number;
@@ -36,10 +36,23 @@ export type TableLayout = {
   /** The far (opponent) and near (you) mats, their score lines, and the column each owns. */
   readonly far: Side;
   readonly near: Side;
+  /** The dark board the dock, the hand and the main button stand on. */
+  readonly shelf: Box;
   /** Whose turn, what you can do, prompts and the opponent's last move. */
   readonly dock: Box;
-  /** `tuck`: how much of a resting hand card hangs below the window; hover lifts it clear. */
-  readonly hand: Box & { readonly cardW: number; readonly cardH: number; readonly tuck: number };
+  /** The one main button (End turn, Invoke, Skip…) and the smaller one that goes with it. */
+  readonly act: { readonly main: Box; readonly side: Box };
+  /**
+   * `tuck`: how much of a resting hand card hangs below the window. `rise`: how far the hand can
+   * come up in this view without covering a mat. `grownW`: a card's width when read in place.
+   */
+  readonly hand: Box & {
+    readonly cardW: number;
+    readonly cardH: number;
+    readonly tuck: number;
+    readonly rise: number;
+    readonly grownW: number;
+  };
   /** The corner menu button. */
   readonly menu: Box;
 };
@@ -109,14 +122,15 @@ export const tableLayout = (o: {
     // Cards are taller than wide, so the rows of a mat nearly fill a wide screen: every
     // pixel of height spent here comes straight out of the mats. Keep these tight.
     const PAD = 6;
-    const HEAD = 50;
+    const HEAD = 56;
     const CLOTH = 8;
     const SEAM = 12;
-    const GAP = 4;
+    const GAP = 3;
     const BOTTOM = 112;
     const MENU = 40;
-    const DOCK = 470;
-    const SWITCH = 210;
+    const DOCK = 372;
+    const ACT = 172;
+    const SWITCH = 198;
     const colW = (W - PAD * 2 - SEAM) / 2;
     const clothY = PAD + HEAD + GAP;
     const bottomY = H - BOTTOM;
@@ -154,8 +168,8 @@ export const tableLayout = (o: {
     }[view];
     const menu = at(W - PAD - MENU, PAD, MENU, MENU);
     // The view switch sits between the two score lines, which are the same width.
-    const headW = (menu.x - 10 - far0 - SWITCH - 24) / 2;
-    const switcher = at(far0 + headW + 12, PAD + 2, SWITCH, 34);
+    const headW = (menu.x - 10 - far0 - SWITCH - 20) / 2;
+    const switcher = at(far0 + headW + 10, PAD + 3, SWITCH, 34);
     const side = (x: number, cx: number, head: Box): Side => ({
       col: at(x, PAD, colW, H - PAD * 2),
       cloth: at(cx, cy, clothW, clothH),
@@ -163,13 +177,15 @@ export const tableLayout = (o: {
       head,
     });
     const far = side(far0, clothX[0]!, at(far0, PAD, headW, HEAD));
-    const near = side(near0, clothX[1]!, at(switcher.x + SWITCH + 12, PAD, headW, HEAD));
-    // Hand cards are larger than mat cards and wide enough on screen to show their names.
-    // The band is short, so they hang below the window; hovering lifts one clear. Sized from
-    // the two-mat view, so the hand is the same in every view.
+    const near = side(near0, clothX[1]!, at(switcher.x + SWITCH + 10, PAD, headW, HEAD));
+    // Hand cards are larger than mat cards at every window size: this is where you read them.
+    // The band is short, so they hang below the window; the one under the pointer grows clear.
     const room = H - bottomY;
-    const hw = Math.min(132, Math.max(both.w * 1.3, 122 / scale), (room - 6) / 0.42 / ratio);
+    const hw = Math.min(150, Math.max(128, 112 / scale));
     const hh = hw * ratio;
+    const tuck = Math.max(0, hh - room + 8);
+    const handX = far0 + DOCK + 10;
+    const actX = W - PAD - ACT;
     return {
       wide,
       views: true,
@@ -181,54 +197,65 @@ export const tableLayout = (o: {
       near,
       stage,
       switcher,
-      dock: at(far.col.x, bottomY, DOCK, room - PAD),
-      // The hand takes everything to the right of the dock, so a big hand still fits whole.
+      shelf: at(0, bottomY, W, room),
+      dock: at(far0 + 4, bottomY + 2, DOCK, room - 6),
+      act: { side: at(actX, bottomY + 8, ACT, 32), main: at(actX, bottomY + 45, ACT, 58) },
+      // The hand takes everything between the dock and the buttons, so a big hand still fits whole.
       hand: {
-        ...at(far.col.x + DOCK + 10, bottomY + 6, W - PAD - (far.col.x + DOCK + 10), room - 6),
+        ...at(handX, bottomY + 8, actX - 14 - handX, room - 8),
         cardW: hw,
         cardH: hh,
-        tuck: Math.max(0, hh - room + 6),
+        tuck,
+        // The bare cloth under the mats in the two-mat view, less a little air.
+        rise: Math.min(tuck, Math.max(0, bottomY - (cy + clothH) - 10)),
+        grownW: Math.min(236, (H * 0.47) / ratio),
       },
       menu,
     };
   }
 
-  // Tall: menu row, far header, far mat, near mat, near header, dock, hand.
+  // Tall: far header, far mat, near mat, near header, then the shelf: dock and hand.
   // Phones scale down to fit; tablets stay near 1:1 so text keeps its size and the mats get the room.
   const scale = Math.min(vw / 440, vh / 800, 1.05);
   const W = vw / scale;
   const H = vh / scale;
   const PAD = 10;
-  const HEAD = 44;
-  const CALL = 8;
+  const HEAD = 52;
+  const CALL = 6;
   const CLOTH = 10;
-  const PANEL = 132;
-  const handW = (w: number) => Math.min(96, Math.max(58, w * 1.25));
-  const handStrip = (w: number) => handW(w) * ratio + 8;
+  const PANEL = 126;
+  const ACT = 132;
+  const handW = (w: number) => Math.min(104, Math.max(72, w * 1.7));
+  const handStrip = (w: number) => handW(w) * ratio + 14;
   const fits = (w: number) => {
     const g = grid(cols, rows, w, ratio);
     const width = PAD * 2 + g.width + CLOTH * 2;
-    const height = PAD + HEAD * 2 + (g.height + CLOTH * 2) * 2 + CALL + PANEL + handStrip(w) + PAD;
+    const height = 6 + HEAD * 2 + (g.height + CLOTH * 2) * 2 + CALL + 4 + PANEL + handStrip(w);
     return width <= W && height <= H;
   };
   const w = solve(fits);
   const geo = grid(cols, rows, w, ratio);
   const clothW = geo.width + CLOTH * 2;
   const clothH = geo.height + CLOTH * 2;
-  const used = HEAD * 2 + clothH * 2 + CALL + PANEL + handStrip(w);
-  const spare = Math.max(0, H - PAD * 2 - used);
+  const used = 6 + HEAD * 2 + clothH * 2 + CALL + 4 + PANEL + handStrip(w);
+  const spare = Math.max(0, H - used);
   const x = (W - clothW) / 2;
-  let y = PAD + spare * 0.3;
-  const farHead = at(PAD, y, W - PAD * 2 - 44, HEAD - 6);
+  let y = 6 + spare * 0.3;
+  const farHead = at(PAD, y, W - PAD * 2 - 44, HEAD - 4);
   y += HEAD;
   const farCloth = at(x, y, clothW, clothH);
   y += clothH + CALL;
   const nearCloth = at(x, y, clothW, clothH);
-  y += clothH + 6;
-  const nearHead = at(PAD, y, W - PAD * 2 - 44, HEAD - 6);
-  y += HEAD - 6;
-  const dock = at(PAD, y, W - PAD * 2, PANEL);
-  y += PANEL;
+  y += clothH + 4;
+  const nearHead = at(PAD, y, W - PAD * 2 - 44, HEAD - 4);
+  y += HEAD;
+  const shelf = at(0, y, W, H - y);
+  const dock = at(PAD, y + 4, W - PAD * 2, PANEL - 4);
+  const act = {
+    main: at(W - PAD - ACT, y + 6, ACT, 42),
+    side: at(W - PAD - ACT, y + 52, ACT, 30),
+  };
+  y += PANEL + spare * 0.3;
   const hw = handW(w);
   const col = at(PAD, PAD, W - PAD * 2, H - PAD * 2);
   return {
@@ -252,8 +279,17 @@ export const tableLayout = (o: {
       grid: at(nearCloth.x + CLOTH, nearCloth.y + CLOTH, geo.width, geo.height),
       head: nearHead,
     },
+    shelf,
     dock,
-    hand: { ...at(PAD, y, W - PAD * 2, H - y), cardW: hw, cardH: hw * ratio, tuck: 0 },
-    menu: at(W - PAD - 36, farHead.y, 36, 36),
+    act,
+    hand: {
+      ...at(PAD, y, W - PAD * 2, H - y),
+      cardW: hw,
+      cardH: hw * ratio,
+      tuck: 0,
+      rise: 0,
+      grownW: Math.min(210, W * 0.46),
+    },
+    menu: at(W - PAD - 36, farHead.y + 4, 36, 36),
   };
 };

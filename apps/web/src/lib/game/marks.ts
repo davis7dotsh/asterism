@@ -33,10 +33,17 @@ export const seedOf = (key: string) =>
  * A line between two points drawn by hand: the firm stroke, and a lighter one going back
  * over the middle of it. Short lines stay nearly straight.
  */
-export const sightLine = (key: string, x1: number, y1: number, x2: number, y2: number) => {
+export const sightLine = (
+  key: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  wobble = 1.5,
+) => {
   const r = rng(seedOf(key));
   const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-  const wob = Math.min(1.5, len / 28);
+  const wob = Math.min(wobble, len / 28);
   const nx = (y1 - y2) / len;
   const ny = (x2 - x1) / len;
   const off = (r() < 0.5 ? -1 : 1) * 1.25;
@@ -297,8 +304,8 @@ export const cardRing = (w: number, h: number, o: RingOptions) => {
 const ringSets = new Map<string, string>();
 /**
  * Every ring a card of this size can wear, as `--r-*` custom properties in one `style` string
- * (drawn once per size): white, white-glow, accent, accent-soft, accent-glow, accent-path,
- * lift, and one per effect kind (`--r-gain` and so on).
+ * (drawn once per size): white, white-glow, accent, accent-soft, accent-glow, accent-path, lone,
+ * hot, lift, and one per effect kind (`--r-gain` and so on).
  */
 export const cardRings = (w: number, h: number) => {
   const key = `${Math.round(w * 10)}x${Math.round(h * 10)}`;
@@ -325,15 +332,8 @@ export const cardRings = (w: number, h: number) => {
       double: true,
       seed: 6,
     }),
-    // A placement that links nothing: red, pressed hard, gone round twice.
-    danger: cardRing(w, h, {
-      color: "#ff4a3d",
-      hi: "#ffd2c8",
-      glow: "#ff2f2f",
-      weight: 1.7,
-      double: true,
-      seed: 21,
-    }),
+    // A placement that links nothing: the salmon of a line that is refused, and still.
+    lone: cardRing(w, h, { color: "#f0a394", hi: "#ffd9cf", weight: 1.4, seed: 21 }),
     // The card the path is about to take, and a placement that links: the brightest blue.
     hot: cardRing(w, h, {
       color: "#8fd4ff",

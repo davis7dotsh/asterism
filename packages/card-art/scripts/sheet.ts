@@ -2,11 +2,9 @@
  * Contact sheet: renders cards at every size, state and look variant to PNGs in `out/`.
  * Usage: bun scripts/sheet.ts [filter ...]   (filters match card id or artId substrings)
  */
-import { mkdir, readdir, rm } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CARD_LIST, type CardDef } from "@asterism/game";
-import { chromium } from "playwright";
 import {
   ART_IDS,
   type CardState,
@@ -28,6 +26,8 @@ import { paintedDataUris } from "../paint/urls.ts";
 import { MAJOR_SCHEME, SUIT_SCHEMES, type Scheme } from "../src/palette.ts";
 import { TOOTH, toothDef } from "../src/paper.ts";
 import { type Pen, circle, makePen } from "../src/pen.ts";
+import { launch } from "./browser.ts";
+import { FONTS_READY, FONT_FACES } from "./fonts.ts";
 
 const OUT = process.env.SHEET_OUT ?? join(import.meta.dirname, "..", "out");
 /** Cards are drawn with their painted art, inlined; `--drawn` shows the drawn fallback instead. */
@@ -43,7 +43,7 @@ const match = (c: CardDef) =>
 const cards = CARD_LIST.filter(match);
 
 const page = (body: string, width = 1600) =>
-  `<!doctype html><html><head><meta charset="utf-8"><style>
+  `<!doctype html><html><head><meta charset="utf-8"><style>${FONT_FACES}
   body{margin:0;background:#050506;color:#bbb;font:12px/1.3 system-ui,sans-serif;width:${width}px}
   .wrap{padding:20px;display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
   figure{margin:0;display:flex;flex-direction:column;gap:6px;align-items:center}
@@ -330,14 +330,14 @@ const paintedRow = (list: ReadonlyArray<CardDef>, width: number) =>
   );
 
 /**
- * Painted art is an image inside the SVG, decoded off the main thread: wait until every one is
- * ready, or a screenshot catches empty windows. Runs in the page.
+ * Painted art is an image inside the SVG, decoded off the main thread, and the fonts load when
+ * first used: wait until all are ready, or a screenshot catches empty windows. Runs in the page.
  */
-const IMAGES_READY = `Promise.all([...document.querySelectorAll("image")].map((el) => {
+const IMAGES_READY = `${FONTS_READY}.then(() => Promise.all([...document.querySelectorAll("image")].map((el) => {
   const im = new Image();
   im.src = el.getAttribute("href");
   return im.decode().catch(() => undefined);
-})).then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`;
+}))).then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`;
 
 const symbolSheet = () => {
   let body = `<h2>Symbols</h2><div class="wrap">`;
@@ -449,27 +449,6 @@ const pencilSheet = () => {
     `<h2>Pencil primitives, at large and at play size</h2><div class="wrap">${row(SUIT_SCHEMES.ember)}</div><div class="wrap">${row(SUIT_SCHEMES.tide)}</div><div class="wrap">${row(MAJOR_SCHEME)}</div>`,
     1900,
   );
-};
-
-/** Prefer Playwright's own browser; fall back to any cached Chromium build. */
-const launch = async () => {
-  try {
-    return await chromium.launch();
-  } catch {
-    const base = join(homedir(), ".cache", "ms-playwright");
-    const dirs = (await readdir(base))
-      .filter((d) => /^chromium-\d+$/.test(d))
-      .sort()
-      .reverse();
-    for (const d of dirs) {
-      try {
-        return await chromium.launch({ executablePath: join(base, d, "chrome-linux64", "chrome") });
-      } catch {
-        // try the next one
-      }
-    }
-    throw new Error("No Chromium found. Run: bunx playwright install chromium");
-  }
 };
 
 const main = async () => {

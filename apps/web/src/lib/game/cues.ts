@@ -1,4 +1,12 @@
-import type { CardId, Cell, EffectKind, EffectOp, Placement, Seat } from "@asterism/game";
+import type {
+  CardId,
+  Cell,
+  EffectKind,
+  EffectOp,
+  Placement,
+  Seat,
+  SkipReason,
+} from "@asterism/game";
 
 /** Somewhere a card can fly from or to. `data-zone="<zone>:<seat>"` marks each zone's element. */
 export type Anchor =
@@ -21,6 +29,16 @@ export type FlightReason =
  * A moment on the table. The table emits cues as it plays events back; sound, flights, particles
  * and the mat each react to the ones they care about. `ms` is how long the table waits on the
  * moment, already scaled by the speed setting, so everything that answers a cue fits in it.
+ *
+ * A cue is emitted just before the board changes, in the same tick: a listener can still measure
+ * the card where it was, and the page shows it where it is now after `await tick()`. So `flip`,
+ * `rotate`, `move`, `destroy` and every flight into a hand start with the new board already there
+ * (hide `[data-hand="<card>"]` until the flight lands). One exception: a `flight` with reason
+ * `play` takes the card out of the hand at once and puts it on the mat only when `ms` is over,
+ * together with its `land`.
+ *
+ * At the Instant speed, and when the player skips to the end, only `turn`, `land`, `progress` and
+ * `victory` are emitted, with `ms: 0`: no animation, though a sound may still answer.
  */
 export type Cue =
   // Playing back what happened
@@ -35,7 +53,11 @@ export type Cue =
       readonly to: Anchor;
       /** How it lies when it lands on a mat. */
       readonly placement?: Placement;
-      /** Place in a run of flights that leave one after another (a draw of three). */
+      /**
+       * Place in a run (a draw of three). The table already spaces the cues of a draw in time: they
+       * need no wait of their own. Only the cards of an `offer` are cued together: each leaves
+       * `nth * ms / 4` after the first.
+       */
       readonly nth: number;
       readonly ms: number;
     }
@@ -81,9 +103,19 @@ export type Cue =
       readonly t: "fizzle";
       readonly source: CardId;
       readonly kind: EffectKind;
+      readonly reason: SkipReason;
+      /** A word on why, when there is more to say than "nothing". */
+      readonly label?: string;
       readonly ms: number;
     }
-  | { readonly t: "ward"; readonly card: CardId; readonly broke: boolean; readonly ms: number }
+  | {
+      readonly t: "ward";
+      readonly card: CardId;
+      readonly broke: boolean;
+      /** The card whose effect gave the ward or was stopped by it. */
+      readonly source?: CardId;
+      readonly ms: number;
+    }
   | { readonly t: "sigils"; readonly card: CardId; readonly n: number; readonly total: number }
   /** The last card of a long path resolves again. */
   | {
@@ -117,7 +149,8 @@ export type Cue =
       readonly cards: ReadonlyArray<CardId>;
       readonly ms: number;
     }
-  // What the player is doing
+  // What the player is doing. The table emits these from its own methods (`peek`, `selectHand`,
+  // `setPlacement`, clicks and `cancel`): components that call them need not.
   | { readonly t: "hover" }
   | { readonly t: "pick" }
   | { readonly t: "turnCard" }

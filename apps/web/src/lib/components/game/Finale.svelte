@@ -1,47 +1,89 @@
 <!--
-  The end of a game, played as an event over the whole table: the room dims, a sigil wheel
-  turns in, rays break out and the title rises. It clears itself after a few seconds (or on
-  a click) and leaves the result and Rematch in the panel, so the final board stays readable.
+  The end of a game: the winner's Great Work itself, turning over in a wheel of light, then what
+  was achieved, how far each side got, and what next. It stays until you choose; a click on the
+  dark around it goes back to the final board, where the same choices wait on the shelf.
 -->
 <script lang="ts">
-  import type { Seat } from "@asterism/game";
-  import { terms } from "#lib/terms.svelte.ts";
+  import { type Seat, getCard } from "@asterism/game";
+  import CardFace from "@asterism/card-art/CardFace.svelte";
+  import type { Table } from "#lib/game/table.svelte.ts";
+  import type { LookConfig } from "#lib/look.ts";
   import { modal } from "#lib/ui/modal.ts";
+  import { goalFor, goalUnit, pipChain, raceOf } from "#lib/game/hud.ts";
   import { ringPath, sketch } from "#lib/game/marks.ts";
   import { rng, stroke } from "#lib/theme/pencil.ts";
 
   let {
-    winner,
-    seat,
-    name,
-    work,
+    table,
+    look,
+    ratio,
+    height,
+    compact = false,
     ondone,
   }: {
-    winner: Seat | "draw";
-    seat: Seat | null;
-    name: string;
-    work: string;
+    table: Table;
+    look: LookConfig;
+    ratio: number;
+    /** Of the whole table, in its own pixels: the painting is as large as leaves room for the words. */
+    height: number;
+    compact?: boolean;
     ondone: () => void;
   } = $props();
 
+  let view = $derived(table.shown!);
+  let winner = $derived(view.winner);
+  let seat = $derived(table.seat);
   let tone = $derived(winner === "draw" ? "draw" : seat === null || winner === seat ? "win" : "loss");
   let title = $derived(
-    winner === "draw" ? "Drawn" : winner === seat ? "You win" : `${name} ${name === "You" ? "win" : "wins"}`,
+    winner === "draw" || winner === null ? "Drawn" : winner === seat ? "You win" : `${table.seatName(winner)} wins`,
   );
+  let work = $derived(winner === "draw" || winner === null ? null : getCard(view.players[winner].greatWork));
+  /** The game turn as a player counts it: their own. */
+  let round = $derived(Math.ceil(view.turn / 2));
+  let how = $derived.by(() => {
+    if (winner === "draw" || winner === null) return `No Great Work after ${round} turns each`;
+    const { current, target } = view.players[winner].progress;
+    if (current < target) return `${table.seatName(winner === 0 ? 1 : 0)} conceded on turn ${round}`;
+    return `${current} ${goalUnit(goalFor(view, winner))} on turn ${round}`;
+  });
+  let sides = $derived(
+    ([table.bottom, table.opponent()] as const).map((s: Seat) => ({
+      seat: s,
+      name: table.seatName(s),
+      work: getCard(view.players[s].greatWork).name,
+      won: winner === s,
+      ...raceOf(view, s),
+      chain: pipChain(view.players[s].progress.target, 230, 16, s + 5),
+    })),
+  );
+  let cardW = $derived(Math.min(236, (height * (compact ? 0.36 : 0.43)) / ratio));
 
-  const done = () => {
-    const t = setTimeout(ondone, 4200);
-    return () => clearTimeout(t);
-  };
+  /** Gold flecks let go from the wheel: where each starts, where it drifts, when. */
+  const SPARKS = (() => {
+    const r = rng(311);
+    return Array.from({ length: 42 }, () => {
+      const a = r() * 6.283;
+      const far = 210 + r() * 330;
+      return {
+        x: Math.cos(a) * 96,
+        y: Math.sin(a) * 96,
+        dx: Math.cos(a) * far,
+        dy: Math.sin(a) * far * 0.8 + 60,
+        turn: (r() - 0.5) * 500,
+        late: 250 + r() * 900,
+        ms: 1500 + r() * 1500,
+        d: stroke(r, -5 - r() * 5, 0, 5 + r() * 5, 0, 0.8, 9999),
+      };
+    });
+  })();
 
   /**
    * The wheel, drawn once: rays as single pencil strokes pressed hard where they leave the
-   * ring (long ones gone over twice), the rings a turn and a bit each, the star ruled point
-   * to point and shaded inside.
+   * ring (long ones gone over twice), the rings a turn and a bit each. Its middle is left for the painting.
    */
   const WHEEL = (() => {
     const r = rng(1207);
-    // Light: short strokes flying out from the ring, crowded close to it, and a little tone inside it.
+    // Light: short strokes flying out from the ring, crowded close to it.
     const light = ["", "", ""];
     for (let i = 0; i < 520; i++) {
       const t = r() ** 2.3;
@@ -51,17 +93,7 @@
       // Longest and closest together by the ring, short and few far out.
       const l = (9 + r() * 15) * (1.15 - t * 0.8);
       const [x, y] = [Math.cos(a) * rad, Math.sin(a) * rad];
-      // Bare paper where the words are set.
-      if (Math.abs(x) < 185 && y > 78 && y < 176) continue;
       light[t < 0.12 ? 0 : t < 0.38 ? 1 : 2] += stroke(r, x, y, x + Math.cos(lean) * l, y + Math.sin(lean) * l, 0.7, 9999);
-    }
-    let inside = "";
-    for (let i = 0; i < 110; i++) {
-      const rad = 70 + r() * 36;
-      const a = r() * 6.283;
-      const l = 5 + r() * 9;
-      const [x, y] = [Math.cos(a) * rad, Math.sin(a) * rad];
-      inside += stroke(r, x + Math.sin(a) * l, y - Math.cos(a) * l, x - Math.sin(a) * l, y + Math.cos(a) * l, 0.8, 9999);
     }
     // Rays: each one a stroke that starts firm at the ring and thins to nothing, a few of the long ones burnished pale down the middle.
     const rays = ["", "", ""];
@@ -96,66 +128,93 @@
         ]).d,
       };
     });
-    const tips = [[0, -58], [-34, 48], [56, -18], [-56, -18], [34, 48], [0, -58]] as const;
-    const star = sketch(31, [tips], 0.9);
-    let shade = "";
-    for (let y = -40; y < 34; y += 3.2 + r() * 1.4) {
-      const half = (26 - Math.abs(y + 2) * 0.42) * (0.75 + r() * 0.3);
-      shade += stroke(r, -half, y + 8, half, y - 8 + (r() - 0.5) * 3, 1, 9999);
-    }
     return {
       light,
-      inside,
       rays,
-      rings: [ringPath(r, 0, 0, 120, 1.06, 0.012), ringPath(r, 0, 0, 108, 1.04, 0.012), ringPath(r, 0, 0, 66, 1.05, 0.02)],
+      rings: [ringPath(r, 0, 0, 120, 1.06, 0.012), ringPath(r, 0, 0, 108, 1.04, 0.012)],
       again: ringPath(r, 0.8, -0.6, 121.6, 0.55, 0.012),
       glyphs,
-      star,
-      shade,
     };
   })();
 </script>
 
 <div
-  class={["finale", tone]}
+  class={["finale", tone, { compact }]}
   role="dialog"
   aria-label={title}
   aria-modal="true"
   tabindex="-1"
-  {@attach done}
   {@attach modal}
-  onclick={ondone}
-  onkeydown={(e) => e.key === "Enter" && ondone()}
+  onclick={(e) => e.target instanceof Element && !e.target.closest(".words") && ondone()}
+  onkeydown={(e) => e.key === "Enter" && e.target === e.currentTarget && ondone()}
 >
   <div class="wash"></div>
-  <svg class="wheel" viewBox="-200 -200 400 400" aria-hidden="true">
-    <g class="light">
-      <path d={WHEEL.light[2]} opacity="0.2" stroke-width="0.9" />
-      <path d={WHEEL.light[1]} opacity="0.38" stroke-width="1.1" />
-      <path d={WHEEL.light[0]} opacity="0.6" stroke-width="1.4" />
-      <path d={WHEEL.inside} opacity="0.2" />
-    </g>
-    <g class="rays">
-      <path d={WHEEL.rays[0]} class="long" />
-      <path d={WHEEL.rays[1]} />
-      <path d={WHEEL.rays[2]} class="core" />
-    </g>
-    <g class="ring">
-      <path d={WHEEL.rings[0]} />
-      <path d={WHEEL.again} class="thin" />
-      <path d={WHEEL.rings[1]} class="thin" />
-      <path d={WHEEL.rings[2]} class="thin" />
-      {#each WHEEL.glyphs as g, i (i)}
-        <path d={g.d} transform="rotate({g.turn}) translate(0 -114)" />
-      {/each}
-      <path d={WHEEL.shade} class="shade" />
-      <path d={WHEEL.star.d} class="star" />
-      <path d={WHEEL.star.again} class="thin" />
-    </g>
-  </svg>
-  <div class="words">
-    <div class="title">{title}</div>
-    {#if work}<div class="work">{work} · {terms.greatWork}</div>{/if}
+  <div class="stage">
+    <div class="centre" style:width="{cardW}px" style:height="{cardW * ratio}px">
+      <svg class="wheel" viewBox="-200 -200 400 400" aria-hidden="true" style:width="{cardW * 3.5}px" style:height="{cardW * 3.5}px">
+        <g class="light">
+          <path d={WHEEL.light[2]} opacity="0.2" stroke-width="0.9" />
+          <path d={WHEEL.light[1]} opacity="0.38" stroke-width="1.1" />
+          <path d={WHEEL.light[0]} opacity="0.6" stroke-width="1.4" />
+        </g>
+        <g class="rays">
+          <path d={WHEEL.rays[0]} class="long" />
+          <path d={WHEEL.rays[1]} />
+          <path d={WHEEL.rays[2]} class="core" />
+        </g>
+        <g class="ring">
+          <path d={WHEEL.rings[0]} />
+          <path d={WHEEL.again} class="thin" />
+          <path d={WHEEL.rings[1]} class="thin" />
+          {#each WHEEL.glyphs as g, i (i)}
+            <path d={g.d} transform="rotate({g.turn}) translate(0 -114)" />
+          {/each}
+        </g>
+        {#if tone === "win"}
+          <g class="sparks">
+            {#each SPARKS as s, i (i)}
+              <path d={s.d} style:--x="{s.x}px" style:--y="{s.y}px" style:--dx="{s.dx}px" style:--dy="{s.dy}px" style:--turn="{s.turn}deg" style:animation-delay="{s.late}ms" style:animation-duration="{s.ms}ms" />
+            {/each}
+          </g>
+        {/if}
+      </svg>
+      {#if work}
+        <div class="card">
+          <div class="side back"><CardFace card={null} size="medium" {look} width={cardW} /></div>
+          <div class="side front"><CardFace card={work} size="large" {look} width={cardW} /></div>
+        </div>
+      {/if}
+    </div>
+
+    <div class="words">
+      <div class="title">{title}</div>
+      <p class="how">{how}</p>
+      <div class="sides">
+        {#each sides as s (s.seat)}
+          <div class={["side-score", { won: s.won }]}>
+            <span class="who">{s.name}</span>
+            <span class="tally"><b>{s.current}</b>/{s.target}</span>
+            <svg width="230" height="16" viewBox="0 0 230 16" aria-hidden="true">
+              {#each s.chain.links as d, i (i)}<path {d} class={["bond", { on: i + 1 < s.current }]} />{/each}
+              {#each s.chain.pips as p, i (i)}<path d={p.d} class={["pip", { on: i < s.current }]} />{/each}
+            </svg>
+            <span class="of">{s.work}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="deeds">
+        {#if seat !== null}
+          <button type="button" class="ui-btn ui-primary ui-big" disabled={table.session.rematchPending} onclick={() => table.session.rematch()}>
+            {table.session.rematchPending ? "Waiting for them…" : "Rematch"}
+          </button>
+          {#if table.session.changeSetup}
+            <button type="button" class="ui-btn ui-big" onclick={() => table.session.changeSetup?.()}>Change deck</button>
+          {/if}
+        {/if}
+        <button type="button" class="ui-btn ui-big" onclick={ondone}>See the board</button>
+        <a href="/" class="ui-btn ui-big">Leave</a>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -164,14 +223,11 @@
     position: absolute;
     inset: 0;
     z-index: 70;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
     outline: none;
+    cursor: pointer;
     --c: #f3dfa6;
     --c2: #d8b66a;
     --fill: var(--tx-tint-win);
-    animation: out 600ms ease-in 3600ms forwards;
   }
   .loss {
     --c: #e9b3a6;
@@ -187,27 +243,41 @@
   .wash {
     position: absolute;
     inset: 0;
-    background: var(--tx-veil) #07060dd4;
+    background: var(--tx-veil) #07060dd9;
     animation: fade 500ms ease-out both;
+  }
+  .loss .wash {
+    background-color: #07060dc4;
+  }
+  .stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+  }
+  .centre {
+    position: relative;
+    flex: none;
+  }
+  .wheel {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    overflow: visible;
+    fill: none;
+    stroke: var(--c);
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   /* Light in the outcome's colour: short strokes flying off the ring, pressed lightly so the paper shows. */
   .light {
     stroke: var(--c2);
     stroke-dasharray: 9 1.2 5 0.8 13 1.5;
     animation: fade 900ms ease-out 250ms both;
-  }
-  .wheel {
-    position: absolute;
-    width: 620px;
-    height: 620px;
-    left: 50%;
-    top: 50%;
-    translate: -50% -54%;
-    overflow: visible;
-    fill: none;
-    stroke: var(--c);
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
   .rays path {
     fill: var(--c2);
@@ -230,7 +300,7 @@
     transform-origin: 0 0;
     animation:
       burst 900ms cubic-bezier(0.2, 0.9, 0.2, 1) 250ms both,
-      spin 40s linear infinite;
+      spin 60s linear infinite;
   }
   .ring {
     stroke-width: 2.2;
@@ -241,52 +311,179 @@
     stroke-width: 1;
     opacity: 0.7;
   }
-  .ring .star {
-    stroke-width: 1.8;
+  .sparks path {
+    stroke: #ffe9a8;
+    stroke-width: 2.2;
+    opacity: 0;
+    transform-origin: 0 0;
+    animation: drift 2200ms cubic-bezier(0.1, 0.6, 0.4, 1) both;
   }
-  .ring .shade {
-    stroke-width: 2.4;
-    opacity: 0.22;
+  @keyframes drift {
+    0% {
+      opacity: 0;
+      transform: translate(var(--x), var(--y));
+    }
+    12% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate(var(--dx), var(--dy)) rotate(var(--turn));
+    }
+  }
+  /* The painting comes up from the table on its back and turns over in the light. */
+  .card {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    animation: turn 900ms cubic-bezier(0.25, 0.8, 0.25, 1) 120ms both;
+  }
+  .side {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    filter: drop-shadow(0 18px 26px #000c);
+  }
+  .back {
+    transform: rotateY(180deg);
+  }
+  @keyframes turn {
+    from {
+      opacity: 0;
+      transform: perspective(1100px) translateY(190px) scale(0.5) rotateY(180deg);
+    }
+    25% {
+      opacity: 1;
+    }
+    to {
+      transform: perspective(1100px) rotateY(0deg);
+    }
   }
   .words {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     text-align: center;
-    translate: 0 150px;
-    animation: rise 800ms cubic-bezier(0.2, 0.8, 0.2, 1) 500ms both;
+    cursor: default;
+    animation: rise 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 620ms both;
   }
   /* Dark pencil worked in behind the words, so they read over the rays. */
   .words::before {
     content: "";
     position: absolute;
-    inset: -50px -120px -40px;
+    inset: -34px -170px -30px;
     z-index: -1;
     background: var(--tx-patch-night) center / 100% 100% no-repeat;
   }
   .title {
     font-family: var(--font-serif);
-    font-size: 76px;
+    font-size: 78px;
     font-weight: 600;
-    line-height: 1;
+    line-height: 0.95;
+    padding-bottom: 0.06em;
     background: var(--fill) 0 50% / auto 1.2em repeat-x;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
   }
-  .work {
-    margin-top: 10px;
-    font-family: var(--font-serif);
-    font-size: 22px;
+  .how {
+    margin: 4px 0 0;
+    font-size: 18px;
     color: var(--c);
+  }
+  .sides {
+    display: flex;
+    gap: 54px;
+    margin: 18px 0 20px;
+  }
+  .side-score {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    row-gap: 3px;
+    width: 230px;
+    text-align: left;
+    color: var(--ink-soft);
+    align-items: baseline;
+  }
+  .side-score svg,
+  .of {
+    grid-column: 1 / -1;
+  }
+  .who {
+    font-family: var(--font-serif);
+    font-size: 23px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: #fff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tally {
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally b {
+    font-size: 24px;
+    color: #fff;
+  }
+  .of {
+    font-size: 14px;
+  }
+  .side-score svg {
+    fill: #0b0820;
+    stroke: #cdbb8f;
+    stroke-width: 1.1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    overflow: visible;
+  }
+  .bond,
+  .pip {
+    opacity: 0.5;
+  }
+  .bond.on,
+  .pip.on {
+    opacity: 1;
+    stroke: #ffe9b8;
+    fill: #ffd37a;
+  }
+  .side-score:not(.won) .on {
+    stroke: #d9c79a;
+    fill: #b5914c;
+  }
+  .deeds {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+  .compact .stage {
+    gap: 12px;
+  }
+  .compact .title {
+    font-size: 54px;
+  }
+  .compact .how {
+    font-size: 16px;
+  }
+  .compact .sides {
+    flex-direction: column;
+    gap: 14px;
+    margin: 14px 0;
+  }
+  .compact .deeds {
+    max-width: 400px;
+    gap: 9px;
+  }
+  .compact .deeds :global(.ui-btn) {
+    padding: 10px 14px;
+    font-size: 15px;
   }
   @keyframes fade {
     from {
       opacity: 0;
-    }
-  }
-  @keyframes out {
-    to {
-      opacity: 0;
-      visibility: hidden;
     }
   }
   @keyframes burst {
@@ -310,18 +507,7 @@
   @keyframes rise {
     from {
       opacity: 0;
-      translate: 0 180px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .light,
-    .rays,
-    .ring,
-    .words {
-      animation: none;
-    }
-    .wash {
-      animation: none;
+      translate: 0 30px;
     }
   }
 </style>

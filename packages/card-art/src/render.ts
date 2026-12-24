@@ -7,7 +7,6 @@ import {
   type CardSize,
   DEFAULT_LOOK,
   type LookConfig,
-  cardDimensions,
 } from "./look.ts";
 import { PAINTED, type Painted } from "./painted.ts";
 import { GREAT_WORK_SCHEME, MAJOR_SCHEME, PALETTE, SUIT_SCHEMES, type Scheme } from "./palette.ts";
@@ -24,11 +23,23 @@ import {
   tintTones,
   toothDef,
 } from "./paper.ts";
+import { ornament } from "./ornament.ts";
 import { patternDef } from "./patterns.ts";
 import { ART_H, ART_W, circle, makePen, star4 } from "./pen.ts";
 import { type Rng, flatten, hashStr, makeRng, mix, topEdge, wobble } from "./pencil.ts";
 import { type SymbolName, badge, drawnGlyph, glyph } from "./symbols.ts";
-import { FONT, type Line, esc, lineWidth, measure, r, textLine, wrap } from "./text.ts";
+import {
+  FACES,
+  FONT,
+  type Line,
+  boldRuns,
+  esc,
+  lineWidth,
+  measure,
+  r,
+  textLine,
+  wrap,
+} from "./text.ts";
 
 /** Board state a face can show. A game `Slot` fits as is. Every field is optional. */
 export type CardState = {
@@ -37,7 +48,7 @@ export type CardState = {
   /**
    * `table`: rotated 180° like on the mat. `readable`: upright, with active ports and reversed
    * text emphasised. `effect`: the effect-only reversal rule: not turned, printed ports, reversed
-   * text emphasised and the reversal badge shown.
+   * text emphasised. Every view tints the name and shows the gilt reversal mark.
    */
   readonly reversedView?: "table" | "readable" | "effect";
   readonly spent?: boolean;
@@ -54,8 +65,13 @@ export type RenderOptions = {
   readonly state?: CardState;
   /** Prefix for ids inside the SVG. Pass a unique one per mounted card when inlining. */
   readonly uid?: string;
-  /** Override the pixel width; height follows the aspect. */
+  /**
+   * Override the pixel width; height follows the aspect. A medium card under `COMPACT_BELOW`
+   * drops its tags and gives the room to the effect text.
+   */
   readonly width?: number;
+  /** Size the SVG to its parent (100% by 100%) instead of in pixels. `width` still picks the detail. */
+  readonly fill?: boolean;
   /**
    * Where the painted art lives. Given this, a card whose art has a painting shows it in the art
    * window; without it (or for a piece not painted yet) the card keeps its drawn art.
@@ -104,11 +120,11 @@ const haloText = (
   y: number,
   size: number,
   fill: string,
-  text: string,
-  extra = "",
+  /** Ready-made markup: escape plain text first. */
+  inner: string,
   halo = 3,
 ) =>
-  `<text x="${r(x)}" y="${r(y)}" font-size="${r(size)}" fill="${fill}" text-anchor="middle" stroke="${HALO}" stroke-width="${halo}" stroke-linejoin="round" paint-order="stroke"${extra}>${esc(text)}</text>`;
+  `<text x="${r(x)}" y="${r(y)}" font-family="${FACES.name.family}" font-weight="${FACES.name.weight}" font-size="${r(size)}" fill="${fill}" text-anchor="middle" stroke="${HALO}" stroke-width="${halo}" stroke-linejoin="round" paint-order="stroke">${inner}</text>`;
 
 // ---------------------------------------------------------------------------
 // Defs, frame and windows
@@ -221,6 +237,12 @@ const windowPath = (b: Rect, type: CardDef["type"]) => {
   return `M${r(x)} ${r(yb)}V${r(y + rise)}A${r(w / 2)} ${r(rise)} 0 0 1 ${r(x1)} ${r(y + rise)}V${r(yb)}Z`;
 };
 
+/** The window's outline on a card turned 180°, for what is drawn over the turned face upright. */
+const turnedWindow = (b: Rect, type: CardDef["type"], H: number) =>
+  flatten(windowPath(b, type))
+    .map((poly) => `M${poly.map(([x, y]) => `${r(W - x)} ${r(H - y)}`).join("L")}Z`)
+    .join("");
+
 /**
  * One piece's drawing, with the definitions its pencil work needs. Drawing is the slow part of a
  * render (a few milliseconds of stroke geometry), and a card is re-rendered whenever its state
@@ -329,8 +351,30 @@ const artWindow = (
         })
       : "") +
     art +
-    `<path d="${d}" fill="none" stroke="${HALO}" stroke-width="3.4"/>` +
-    drawnLine(d, tonesOf(s), 1.9, rnd, { amp: 0.6 })
+    windowFrame(d, b, type, s, uid, rnd)
+  );
+};
+
+/**
+ * The window's frame, set into the card: a shadow falling into the picture from the arch, a dark
+ * joint, and the drawn frame line. Majors and Great Works get a second, finer line outside it.
+ */
+const windowFrame = (
+  d: string,
+  b: Rect,
+  type: CardDef["type"],
+  s: Scheme,
+  uid: string,
+  rnd: Rng,
+) => {
+  const e = 3.1;
+  return (
+    `<g clip-path="url(#${uid}-win)" fill="none" stroke="${HALO}"><path d="${d}" transform="translate(0 2.6)" stroke-width="9" opacity="0.3"/><path d="${d}" transform="translate(0 1.2)" stroke-width="5" opacity="0.45"/></g>` +
+    `<path d="${d}" fill="none" stroke="${HALO}" stroke-width="4"/>` +
+    drawnLine(d, tonesOf(s), 2.3, rnd, { amp: 0.5 }) +
+    (type === "lesser"
+      ? ""
+      : `<path d="${wobble(windowPath({ x: b.x - e, y: b.y - e, w: b.w + e * 2, h: b.h + e }, type).replace(/Z$/, ""), 0.4, rnd)}" fill="none" stroke="${PALETTE.gold}" stroke-width="0.8" opacity="0.85"/>`)
   );
 };
 
@@ -415,8 +459,7 @@ const paintedWindow = (
     (tiny
       ? `<path d="${d}" fill="none" stroke="${HALO}" stroke-width="6"/>` +
         `<path d="${d}" fill="none" stroke="${s.rim}" stroke-width="3"/>`
-      : `<path d="${d}" fill="none" stroke="${HALO}" stroke-width="3.4"/>` +
-        drawnLine(d, tonesOf(s), 1.9, rnd, { amp: 0.6 }))
+      : windowFrame(d, b, type, s, uid, rnd))
   );
 };
 
@@ -460,15 +503,51 @@ const frame = (
       density: (_, y) => 1.08 - y / (H * 0.8),
     }) +
     `<path d="${card}" fill="url(#${uid}-pat)" opacity="${lavish ? 0.36 : 0.3}"/>`;
-  // Rim: a band laid in the deep tone, hatched across in the colour itself, with a pale pass
-  // where the pencil pressed. Its inner edge wanders; the card's own edge stays true.
-  const w = rw + (lavish ? 1 : 0);
-  const band = card + wobble(rrectHole(w, w, width - w * 2, H - w * 2, 12 - w), 0.8, rnd);
+  // Light falls from the window: a loose lay of the suit's own colour round it.
+  if (!lavish)
+    out += hatched(card, s.rim, rnd, {
+      angle: -52,
+      gap: large ? 3.4 : 5.6,
+      cover: 0.62,
+      opacity: 0.2,
+      edge: 0,
+      maxLen: 40,
+      piece: 20,
+      digits: large ? 1 : 0,
+      density: (x, y) =>
+        1.3 - Math.hypot((x - width / 2) / (width * 0.62), (y - H * 0.36) / (H * 0.44)),
+    });
+  // Great Works stand in a sunburst instead: gilt rays from behind the window.
+  if (type === "greatWork") {
+    const [cx, cy] = [width / 2, H * 0.36];
+    const burst = Array.from({ length: 48 }, (_, i) => {
+      const a = ((i + 0.5) / 48) * Math.PI * 2;
+      const [c, n] = [Math.cos(a), Math.sin(a)];
+      const far = Math.min(
+        (width / 2 - 8) / Math.abs(c),
+        (n < 0 ? cy - 8 : H - 8 - cy) / Math.abs(n),
+      );
+      return `M${r(cx + c * 70)} ${r(cy + n * 70)}L${r(cx + c * far)} ${r(cy + n * far)}`;
+    }).join("");
+    out += `<path d="${burst}" fill="none" stroke="${PALETTE.gold}" stroke-width="1.1" opacity="0.34"/>`;
+  }
+  // Rim: a band laid in the colour itself, stroked over, bevelled by a pale line where the light
+  // catches the outside and a dark one where it drops to the ground. The card's own edge stays true.
+  const w = rw + (lavish ? 2 : 1);
+  const band = card + wobble(rrectHole(w, w, width - w * 2, H - w * 2, 12 - w), 0.5, rnd);
   const dash = [26, 7, 11, 5, 40, 9, 17, 6].map((v) => r(v * (0.7 + rnd() * 0.6))).join(" ");
+  const ring = (i: number) => rrect(i, i, width - i * 2, H - i * 2, 12 - i);
   out +=
-    `<path d="${band}" fill="${tones.deep}"/>` +
+    `<path d="${ring(w + 1.2)}" fill="none" stroke="${HALO}" stroke-width="4.4" opacity="0.5"/>` +
+    `<path d="${band}" fill="${mix(tones.deep, tones.mid, large ? 0.2 : 0.45)}"/>` +
     `<path d="${band}" fill="url(#${uid}-rim)"/>` +
-    `<path d="${wobble(rrect(w * 0.42, w * 0.42, width - w * 0.84, H - w * 0.84, 12 - w * 0.42), 0.3, rnd)}" fill="none" stroke="${tones.pale}" stroke-width="${r(w * 0.3)}" stroke-linecap="round" stroke-dasharray="${dash}" opacity="0.8"/>`;
+    `<path d="${ring(w - 0.4)}" fill="none" stroke="${mix(tones.deep, HALO, 0.6)}" stroke-width="1.1"/>` +
+    `<path d="${wobble(ring(1.3), 0.25, rnd)}" fill="none" stroke="${tones.pale}" stroke-width="1.1" stroke-linecap="round" stroke-dasharray="${dash}" opacity="0.85"/>`;
+  // Gold rims carry a row of beads in a dark channel; round caps on zero-length dashes draw them.
+  if (lavish)
+    out +=
+      `<path d="${ring(w * 0.56)}" fill="none" stroke="${mix(PALETTE.goldDeep, HALO, 0.55)}" stroke-width="2.7"/>` +
+      `<path d="${ring(w * 0.56)}" fill="none" stroke="${type === "greatWork" ? PALETTE.goldLight : PALETTE.gold}" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="0 ${type === "greatWork" ? 4.1 : 5.4}"/>`;
   // A hairline is never one even weight: at large a second pass, broken where the pencil
   // lifted, thickens it in places (at play size that is under half a pixel, so it is left out).
   const fine = (d: string, color: string, sw: number, o: number) => {
@@ -478,13 +557,10 @@ const frame = (
           `<path d="${line}" fill="none" stroke="${color}" stroke-width="${r(sw * 1.5)}" stroke-linecap="round" stroke-dasharray="${pressure(rnd)}" opacity="${r(o * 0.7)}"/>`
       : `<path d="${line}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" opacity="${o}"/>`;
   };
-  const i1 = rw + 3;
-  out += fine(rrect(i1, i1, width - i1 * 2, H - i1 * 2, 7), s.light, 0.75, 0.72);
+  const i1 = rw + 4;
   if (lavish) {
-    // Second gold line and bottom corner fans (the top corners hold the medallion and pips).
-    const i2 = i1 + 3;
-    out += fine(rrect(i2, i2, width - i2 * 2, H - i2 * 2, 5), PALETTE.gold, 0.65, 0.82);
-    // At medium the effect box reaches into the bottom corners, so the fans are dropped.
+    // Bottom corner fans. At medium the effect box reaches into the bottom corners.
+    const i2 = i1 + 2.5;
     if (large) {
       const fan = (x: number, y: number, sx: number, sy: number) =>
         fine(`M${x} ${y + sy * 16}A16 16 0 0 0 ${x + sx * 16} ${y}`, PALETTE.gold, 0.9, 1) +
@@ -493,6 +569,7 @@ const frame = (
       out += fan(i2, H - i2, 1, -1) + fan(width - i2, H - i2, -1, -1);
     }
   } else if (large) {
+    out += fine(rrect(i1, i1, width - i1 * 2, H - i1 * 2, 7), s.light, 0.75, 0.6);
     const dot = (x: number, y: number) => star4(x, y, 3, 0.3);
     out += `<path d="${dot(i1 + 4, H - i1 - 4)}${dot(width - i1 - 4, H - i1 - 4)}" fill="${s.light}" opacity="0.85"/>`;
   }
@@ -513,12 +590,12 @@ const tooth = (H: number, width: number, uid: string, size: CardSize, hole = "")
 // Ports, pips, medallion
 // ---------------------------------------------------------------------------
 
-const SOCKET_R = { tiny: 22, medium: 13, large: 13 } as const;
+const SOCKET_R = { tiny: 22, medium: 14, large: 14 } as const;
 const BEAM = { tiny: { L: 54, T: 22 }, medium: { L: 56, T: 10 }, large: { L: 56, T: 10 } } as const;
 
 /** Half-width of the port marker along its edge, including its dark halo. */
 const portHalf = (style: LookConfig["portStyle"], size: CardSize) =>
-  style === "socket" ? SOCKET_R[size] + 3 : BEAM[size].L / 2 + 3;
+  style === "socket" ? SOCKET_R[size] + 5 : BEAM[size].L / 2 + 3;
 
 /** Port marker drawn at the top-centre in local space, pointing into the card (+y), then placed on its side. */
 const portMarker = (
@@ -527,10 +604,12 @@ const portMarker = (
   width: number,
   style: LookConfig["portStyle"],
   size: CardSize,
-  /** A spent or dim card mutes the bone of its ports, keeping their dark halo opaque. */
+  /** A dim card's ports step back to four fifths, keeping their dark halo opaque. */
   muted = false,
   /** The pencilled bone paint (medium and large). */
   paint: string = PALETTE.ink,
+  /** The collar round a socket: the frame's own colour, so a port reads as set into the card. */
+  collar: string = PALETTE.ink,
 ) => {
   const t: Record<Port, string> = {
     N: `translate(${width / 2} 0)`,
@@ -538,7 +617,7 @@ const portMarker = (
     S: `translate(${width / 2} ${H}) rotate(180)`,
     W: `translate(0 ${H / 2}) rotate(270)`,
   };
-  const ink = muted ? "#9E9686" : paint;
+  const ink = muted ? "#C6BCA6" : paint;
   // The bone's shape stays exact (ports on neighbouring cards meet). It is laid in the card's
   // pencilled bone paint; a muted port, which has no such paint, gets a few strokes of its own.
   const worked = (bone: string) =>
@@ -559,10 +638,14 @@ const portMarker = (
     const hole = R * 0.38;
     const bone = `M${-R} 0A${R} ${R} 0 0 0 ${R} 0Z`;
     body =
-      `<path d="M${-R - 3} 0A${R + 3} ${R + 3} 0 0 0 ${R + 3} 0Z" fill="${HALO}"/>` +
+      `<path d="M${-R - 3} 0A${R + 3} ${R + 3} 0 0 0 ${R + 3} 0Z" fill="${HALO}"${size === "tiny" ? "" : ` stroke="${collar}" stroke-width="1.5"`}/>` +
       `<path d="${bone}" fill="${ink}"/>` +
       worked(bone) +
-      `<path d="M${-hole} 0A${hole} ${hole} 0 0 0 ${hole} 0Z" fill="${HALO}"/>`;
+      // A bright lip along the socket's outer curve, so it stays the crispest edge on the card.
+      (size === "tiny" || muted
+        ? ""
+        : `<path d="M${-R + 1.4} 0.8A${r(R - 1.4)} ${r(R - 1.4)} 0 0 0 ${r(R - 1.4)} 0.8" fill="none" stroke="#FFFAEC" stroke-width="1.6"/>`) +
+      `<path d="M${r(-hole)} 0A${r(hole)} ${r(hole)} 0 0 0 ${r(hole)} 0Z" fill="${HALO}"/>`;
   } else {
     const { L, T } = BEAM[size];
     const c = T * 0.55;
@@ -630,46 +713,90 @@ type Layout = {
   readonly H: number;
   readonly art: Rect;
   readonly nameY: number | null;
-  readonly tagsY: number | null;
-  readonly box: Rect | null;
-  readonly font: number;
   readonly nameMax: number;
+  /** Baseline of the tag ribbon. Null where tags are not drawn. */
+  readonly tagsY: number | null;
+  readonly box: (Rect & { readonly text: Fitted }) | null;
+  /** Height at the window's foot covered by the ribbon or the effect box. */
+  readonly foot: number;
   readonly topY: number;
   readonly medR: number;
   readonly pipR: number;
 };
 
-const LINE = 1.2;
+/** Effect text wrapped at its final size. */
+type Fitted = {
+  readonly size: number;
+  readonly upright: ReadonlyArray<Line>;
+  readonly reversed: ReadonlyArray<Line>;
+  readonly lead: number;
+  /** Room for the rule between the two effects. */
+  readonly split: number;
+  readonly height: number;
+};
 
-/** Text lines reserved per card class at large, so every card of a class has the same art height. */
-const RESERVE = { lesser: 3, major: 4 } as const;
+/** Room at the start of the reversed effect for its glyph, in ems. */
+const REVERSED_INDENT = 1.05;
+
+const setText = (def: CardDef, size: number, width: number, leading: number): Fitted => {
+  const upright = wrap(def.text, size, width);
+  const reversed = def.reversedText
+    ? wrap(def.reversedText, size, width, size * REVERSED_INDENT)
+    : [];
+  const lead = size * leading;
+  const split = reversed.length > 0 ? size * 0.42 : 0;
+  return {
+    size,
+    upright,
+    reversed,
+    lead,
+    split,
+    height: (upright.length + reversed.length) * lead + split,
+  };
+};
+
+/** The largest size from `max` down whose text is at most `room` high, or `floor` if none is. */
+const fitText = (
+  def: CardDef,
+  o: {
+    readonly max: number;
+    readonly floor: number;
+    readonly width: number;
+    readonly room: number;
+  },
+  leading: number,
+) => {
+  let size = o.max;
+  let f = setText(def, size, o.width, leading);
+  while (f.height > o.room && size > o.floor) {
+    size = Math.max(o.floor, size - 0.4);
+    f = setText(def, size, o.width, leading);
+  }
+  return f;
+};
+
+/** A medium card narrower than this is set for the mat: no tags, larger type, a deeper effect box. */
+export const COMPACT_BELOW = 130;
 
 /**
- * Effect box height at medium, [lesser, major]. Medium is the size cards are played at (120 to
- * 220px wide), so the text gets a bigger share of the card than at large; the art window still
- * keeps about half the card height or more.
+ * Effect type, in units of a 200-unit card. `floor` is what matters: it comes out at
+ * 10px on the narrowest card a play-size face is for (105px on the mat, 130px for reading) and at
+ * 14px on a 250px hover card, and
+ * the effect box grows to hold the text at that size rather than the text shrinking to the box.
+ * Up to `room` high, short effects are set larger instead.
  */
-const READING_BOX = {
-  classic: [66, 74],
-  tall: [82, 102],
-  tarot: [76, 92],
-  poker: [66, 78],
+const TYPE = {
+  compact: { max: 21.5, floor: 19.2, room: 70, least: 58 },
+  reading: { max: 18.4, floor: 15.5, room: 58, least: 58 },
+  large: { max: 13, floor: 11.2, room: 46 },
+  largeMajor: { max: 12.4, floor: 11.2, room: 56 },
 } as const;
-/** Largest effect type at medium, [lesser, major]. Short effects are set this big. */
-const READING_CAP = {
-  classic: [16.25, 15.5],
-  tall: [19.5, 18.5],
-  tarot: [19, 18],
-  poker: [17, 16],
-} as const;
+const LEADING = { medium: 1.09, large: 1.16 } as const;
+
 /**
- * Short faces. `poker` is short and small: tighter bands and smaller type. `classic` (2:3, the
- * default) is balanced for the art. On a table a card's height is what is fixed, and at the
- * same height a 2:3 card is a third wider than a tall one, so its type can be up to a quarter
- * smaller in units and still no smaller on screen. Its effect type is about 0.83 of the tall
- * face's (every card's text, and the limit texts, come out at least as large in pixels as on a
- * tall card of the same height), its effect box is as much shorter, and its header is one band:
- * the name under the N port, with the suit medallion and the power pips on the arch's shoulders.
+ * Short faces. `poker` is short and small: tighter bands. `classic` (2:3, the default) is
+ * balanced for the art: its header is one band, the name under the N port, with the suit
+ * medallion and the power pips on the arch's shoulders.
  */
 type Short = "poker" | "classic" | null;
 const shortOf = (look: LookConfig): Short =>
@@ -677,47 +804,62 @@ const shortOf = (look: LookConfig): Short =>
 
 /** How far below the arch's apex the shoulder medallion and pips are centred. */
 const SHOULDER = 12;
+/** The effect box overlaps the window's foot by this much, so the picture runs in behind it. */
+const TUCK = 4;
 
-/** Medium: the play-size face. Bigger name and effect text; the tag ribbon straddles the window rim. */
-const readingLayout = (def: CardDef, look: LookConfig): Layout => {
+/**
+ * Medium: the play-size face. The effect box is as deep as its text needs, and the window takes
+ * the rest. The tag ribbon hangs on the seam between them.
+ */
+const mediumLayout = (def: CardDef, look: LookConfig, compact: boolean): Layout => {
   const H = ASPECT_HEIGHT[look.aspect];
-  const k = def.type === "lesser" ? 0 : 1;
   const short = shortOf(look);
-  const boxH = READING_BOX[look.aspect][k];
-  // Down to just above the S port's halo, and out to the inner frame line.
-  const box = { x: 10, w: W - 20, y: H - 17 - boxH, h: boxH };
+  const type = compact ? TYPE.compact : TYPE.reading;
+  const ribbon = !compact && def.tags.length > 0;
+  // The name on the seam's side leaves the ribbon inside the window's foot instead.
+  const seam = ribbon && look.namePlacement === "top" ? 3.5 : 0;
+  const x = 9.5;
+  const w = W - x * 2;
+  const padX = 5;
+  const padY = 5;
+  const bottom = H - 11;
+  const text = fitText(def, { ...type, width: w - padX * 2 }, LEADING.medium);
+  const h = Math.max(type.least, text.height + padY * 2) + seam;
+  const box = { x, y: bottom - h, w, h, text };
   const inline = look.suitStyle === "name";
   // Classic, name on top: the medallion and pips sit on the arch's shoulders, not in a row above.
   const shoulders = short === "classic" && look.namePlacement === "top" && !inline;
-  const nameMax = short === "poker" ? 19 : 21;
   let nameY: number;
   let artTop: number;
   let artBottom: number;
+  let tagsY: number;
   if (look.namePlacement === "top") {
     // An inline name sits low enough in the top band to clear the N port's halo.
     nameY = inline ? 47 : shoulders ? 40 : short ? 54 : 58;
     artTop = nameY + (short ? 9 : 10);
-    artBottom = box.y - 10;
+    artBottom = box.y + TUCK;
+    tagsY = box.y + 0.5;
   } else {
     artTop = inline ? 30 : short ? 40 : 43;
     nameY = box.y - 9.5;
-    artBottom = nameY - (short === "poker" ? 25 : 27);
+    artBottom = nameY - (ribbon ? 27 : 20);
+    tagsY = artBottom + 4.5;
   }
   return {
     H,
     art: { x: 21, y: artTop, w: W - 42, h: artBottom - artTop },
     nameY,
-    tagsY: artBottom + 4.5,
+    nameMax: short === "poker" ? 23 : compact ? 27 : 25,
+    tagsY: ribbon ? tagsY : null,
     box,
-    font: READING_CAP[look.aspect][k],
-    nameMax,
+    foot: ribbon ? 16 : look.namePlacement === "top" ? TUCK : 0,
     topY: shoulders ? artTop + SHOULDER : short ? 22 : 24,
     medR: 13,
     pipR: 9.5,
   };
 };
 
-const layoutFor = (def: CardDef, look: LookConfig, size: CardSize): Layout => {
+const layoutFor = (def: CardDef, look: LookConfig, size: CardSize, compact: boolean): Layout => {
   const H = ASPECT_HEIGHT[look.aspect];
   if (size === "tiny")
     return {
@@ -726,20 +868,25 @@ const layoutFor = (def: CardDef, look: LookConfig, size: CardSize): Layout => {
       nameY: null,
       tagsY: null,
       box: null,
-      font: 0,
+      foot: 0,
       nameMax: 0,
       topY: 37,
       medR: 21,
       pipR: 16,
     };
-  if (size === "medium") return readingLayout(def, look);
+  if (size === "medium") return mediumLayout(def, look, compact);
   const major = def.type !== "lesser";
   const short = shortOf(look);
   const small = short === "poker";
-  const font =
-    short === "classic" ? (major ? 10.4 : 11) : (major ? 12.4 : 13.2) - (small ? 0.8 : 0);
-  const boxH = RESERVE[major ? "major" : "lesser"] * font * LINE + 12;
-  const box = { x: 14, w: W - 28, y: H - (short ? 19 : 20) - boxH, h: boxH };
+  const bx = 14;
+  const bw = W - bx * 2;
+  const text = fitText(
+    def,
+    { ...(major ? TYPE.largeMajor : TYPE.large), width: bw - 14 },
+    LEADING.large,
+  );
+  const boxH = Math.max(major ? 60 : 52, text.height + 10);
+  const box = { x: bx, w: bw, y: H - (short ? 19 : 20) - boxH, h: boxH, text };
   const top = look.namePlacement === "top";
   // With the suit folded into the name, the name (and pips) take the header band.
   const inline = look.suitStyle === "name";
@@ -774,8 +921,8 @@ const layoutFor = (def: CardDef, look: LookConfig, size: CardSize): Layout => {
     nameY,
     tagsY,
     box,
-    font,
-    nameMax: small ? (look.suitStyle === "symbol" ? 15.5 : 16) : 18,
+    nameMax: small ? 18.5 : 22,
+    foot: short && top && def.tags.length > 0 ? 14 : 0,
     topY: shoulders ? artTop + SHOULDER : short ? 22 : 24,
     medR: 13,
     pipR: 9.5,
@@ -786,6 +933,11 @@ const layoutFor = (def: CardDef, look: LookConfig, size: CardSize): Layout => {
 // Text blocks
 // ---------------------------------------------------------------------------
 
+/** Size of a leading "The" against the rest of the name. */
+const ARTICLE = 0.68;
+/** The name of a card in its reversed position. */
+const REVERSED_NAME = "#FFC23D";
+
 /** Name line, shrunk to fit. With `suitStyle: "name"` the suit (or major) mark leads the line. */
 const nameLine = (
   def: CardDef,
@@ -794,19 +946,30 @@ const nameLine = (
   look: LookConfig,
   max: number,
   ink: string,
+  reversed: boolean,
 ) => {
   const lavish = def.type !== "lesser";
   const inline = look.suitStyle === "name";
   const lead = inline ? 24 : 0;
   // Inline power pips trail the name in this style.
   const trail = inline ? def.power * 18 : 0;
-  const maxW = W - 30 - lead - trail;
-  // Names are always bold: the name is the first thing read.
-  const wide = (z: number) => measure(def.name, z, true) + (def.name.length - 1) * 0.3;
+  const maxW = W - 24 - lead - trail;
+  // A leading "The" is set small, so the word that tells the cards apart can be large.
+  const [, article, rest] = /^(The) (.+)$/.exec(def.name) ?? [undefined, "", def.name];
+  const wide = (z: number) =>
+    article
+      ? measure(article, z * ARTICLE, "name") + measure(` ${rest}`, z, "name")
+      : measure(def.name, z, "name");
   let size = max;
   while (size > 11 && wide(size) > maxW) size -= 0.5;
   const tw = Math.min(wide(size), maxW);
-  const color = lavish ? PALETTE.goldLight : look.suitStyle === "name" ? s.light : PALETTE.ink;
+  const color = reversed
+    ? REVERSED_NAME
+    : lavish
+      ? PALETTE.goldLight
+      : inline
+        ? s.light
+        : PALETTE.ink;
   const x = W / 2 + (lead - trail) / 2;
   const markName: SymbolName = def.suit ?? (def.type === "major" ? "major" : "greatWork");
   const mark =
@@ -831,133 +994,145 @@ const nameLine = (
   return (
     mark +
     trailing +
-    haloText(x, y, size, color, def.name, ' letter-spacing="0.3" font-weight="700"', 3.4)
+    haloText(
+      x,
+      y,
+      size,
+      color,
+      article
+        ? `<tspan font-size="${r(size * ARTICLE)}">${article}</tspan> ${esc(rest)}`
+        : esc(rest),
+      3.6,
+    )
   );
 };
 
-const tagLine = (def: CardDef, s: Scheme, y: number, cx: number, rnd: Rng, reading = false) => {
-  const txt = def.tags.map((t) => t[0]!.toUpperCase() + t.slice(1)).join("  ·  ");
-  if (reading) {
-    // Medium: an opaque ribbon on the window's lower rim, upright type (italics blur when small).
-    const z = 12.5;
-    const w = measure(txt, z) + def.tags.length * 2 + 20;
-    return (
-      `<rect x="${r(cx - w / 2)}" y="${r(y - 12.5)}" width="${r(w)}" height="17" rx="8.5" fill="${s.ground[1]}" stroke="${HALO}" stroke-width="2.4"/>` +
-      drawnLine(rrect(cx - w / 2, y - 12.5, w, 17, 8.5), tonesOf(s), 1.2, rnd, { amp: 0.25 }) +
-      `<text x="${r(cx)}" y="${r(y)}" font-size="${z}" fill="${s.light}" text-anchor="middle" letter-spacing="0.25">${esc(txt)}</text>`
-    );
-  }
-  // A soft dark strip behind the tags keeps the ground pattern from speckling them.
-  const w = measure(txt, 11) + 22;
+/** The card's tags on an opaque ribbon, tied in the frame's colour. */
+const tagLine = (def: CardDef, s: Scheme, y: number, cx: number, rnd: Rng, reading: boolean) => {
+  const txt = def.tags.map((t) => t[0]!.toUpperCase() + t.slice(1)).join(" · ");
+  const z = reading ? 15 : 12;
+  const h = reading ? 17 : 14;
+  const top = y - (reading ? 12.7 : 10.4);
+  const w = measure(txt, z, "name") + (reading ? 20 : 18);
+  const [x0, x1, t] = [cx - w / 2, cx + w / 2, h / 2];
+  // Pointed ends, like a folded paper band.
+  const d = `M${r(x0)} ${r(top)}H${r(x1)}L${r(x1 + t * 0.7)} ${r(top + t)}L${r(x1)} ${r(top + h)}H${r(x0)}L${r(x0 - t * 0.7)} ${r(top + t)}Z`;
   return (
-    `<rect x="${r(cx - w / 2)}" y="${r(y - 10)}" width="${r(w)}" height="14" rx="7" fill="${s.ground[1]}" opacity="0.85"/>` +
-    haloText(cx, y, 11, s.light, txt, ' font-style="italic" letter-spacing="0.2"', 2.6)
+    `<path d="${d}" fill="${s.ground[1]}" stroke="${HALO}" stroke-width="2.6" stroke-linejoin="round"/>` +
+    drawnLine(d, tonesOf(s), reading ? 1.2 : 0.9, rnd, { amp: 0.2 }) +
+    `<text x="${r(cx)}" y="${r(y)}" font-family="${FACES.name.family}" font-weight="${FACES.name.weight}" font-size="${z}" fill="${s.light}" text-anchor="middle">${esc(txt)}</text>`
+  );
+};
+
+/** Ink of a trigger that fires when the card is lost: dried blood, whatever the suit. */
+const LOSS_INK = "#9A2320";
+
+/** The parchment, drawn once per card: a shadow, the sheet, its shaded edges and its border. */
+const parchment = (
+  def: CardDef,
+  s: Scheme,
+  box: Rect,
+  uid: string,
+  rnd: Rng,
+  reading: boolean,
+  drop: number,
+) => {
+  const { x, y, w, h } = box;
+  // Majors and Great Works have their corners notched, like a plaque.
+  const n = def.type === "lesser" ? 0 : 5;
+  const panel = n
+    ? `M${x + n} ${r(y)}H${x + w - n}A${n} ${n} 0 0 0 ${x + w} ${r(y + n)}V${r(y + h - n)}A${n} ${n} 0 0 0 ${x + w - n} ${r(y + h)}H${x + n}A${n} ${n} 0 0 0 ${x} ${r(y + h - n)}V${r(y + n)}A${n} ${n} 0 0 0 ${x + n} ${r(y)}Z`
+    : rrect(x, y, w, h, 5);
+  const inset = (px: number, py: number) => Math.min(px - x, x + w - px, py - y, y + h - py);
+  // At play size the sheet is a tone darker, so ten of them do not outshine the paintings.
+  const paper = reading ? PALETTE.paperPlay : PALETTE.paper;
+  return (
+    `<path d="${panel}" transform="translate(0 ${drop})" fill="${HALO}" stroke="${HALO}" stroke-width="3" opacity="0.5"/>` +
+    `<path d="${panel}" fill="${paper}" stroke="${HALO}" stroke-width="3"/>` +
+    hatched(panel, mix(paper, "#A98544", 0.42), rnd, {
+      angle: -58,
+      gap: reading ? 3.6 : 2.8,
+      cover: 0.78,
+      opacity: reading ? 0.5 : 0.55,
+      edge: 0.4,
+      digits: reading ? 0 : 1,
+      piece: 12,
+      density: (px, py) => Math.max(0, 1 - inset(px, py) / (reading ? 8 : 9)) ** 1.6,
+    }) +
+    // Plain grain here, and little of it: behind text the paper only needs to not be flat.
+    `<path d="${panel}" fill="url(#${uid}-tooth)" opacity="${reading ? 0.05 : 0.08}"/>` +
+    drawnLine(panel, tonesOf(s), reading ? 1.9 : 1.6, rnd, { amp: 0.4 }) +
+    (reading
+      ? ""
+      : `<path d="${wobble(rrect(x + 3.4, y + 3.4, w - 6.8, h - 6.8, 3), 0.3, rnd)}" fill="none" stroke="${s.deep}" stroke-width="0.5" opacity="0.6"/>`)
   );
 };
 
 /**
- * Parchment effect box: upright text, then reversed text after a rule and a reversal glyph.
- * `font` is the largest type size; the text takes the largest size up to it that fits the box.
- * `reading` (medium) sets it heavier and upright, for small rendered sizes.
+ * The effect text on its parchment: the upright effect, then the reversed one after a rule and a
+ * reversal glyph. The effect not in force is set back in a paler ink. Condition keywords are bold
+ * in the suit's deep tint on a stroke of the suit's colour, as if marked with a wax pencil.
  */
-const effectBox = (
-  def: CardDef,
+const effectText = (
   s: Scheme,
   box: Rect,
-  font: number,
+  f: Fitted,
   active: "upright" | "reversed",
-  uid: string,
-  rnd: Rng,
-  reading = false,
+  /** Room at the top taken by the tag ribbon. */
+  seam: number,
 ) => {
-  const padX = reading ? 5.5 : 7;
-  const padY = reading ? 4.5 : 5;
-  const textW = box.w - padX * 2;
-  const indent = reading ? 17 : 16;
-  const lead = (z: number) => (reading ? 1.15 : z < font ? 1.12 : LINE);
-  // A rule sets the reversed effect apart from the upright one.
-  const split = (z: number) => (def.reversedText ? z * (reading ? 0.42 : 0.3) : 0);
-  const fit = (z: number) => {
-    const a = wrap(def.text, z, textW);
-    const b = def.reversedText ? wrap(def.reversedText, z, textW, indent) : [];
-    return {
-      a,
-      b,
-      ok: (a.length + b.length) * z * lead(z) + split(z) <= box.h - padY * 2,
-    };
-  };
-  let size = font;
-  let f = fit(size);
-  while (!f.ok && size > 8) {
-    size -= 0.25;
-    f = fit(size);
-  }
-  const lh = size * lead(size);
-  const gap = split(size);
-  const total = (f.a.length + f.b.length) * lh + gap;
-  // Optical centring: the first line's cap height sits where the block starts.
-  let y = box.y + padY + (box.h - padY * 2 - total) / 2 + (lh - size) / 2 + size * 0.8;
+  const { size, lead } = f;
   const cx = box.x + box.w / 2;
-  const dimA = def.reversedText !== undefined && active === "reversed";
-  const dimB = active === "upright";
-  const dimInk = reading ? PALETTE.paperFaint : PALETTE.paperDim;
-  // Parchment: a heavy lay of pale pencil, with the shade pencil worked in from the edges and a
-  // little tooth. The middle, where the text sits, is left nearly clean.
-  const panel = rrect(box.x, box.y, box.w, box.h, 5);
-  const inset = (x: number, y: number) =>
-    Math.min(x - box.x, box.x + box.w - x, y - box.y, box.y + box.h - y);
-  let out =
-    `<path d="${panel}" fill="${PALETTE.paper}" stroke="${HALO}" stroke-width="2.2"/>` +
-    hatched(panel, PALETTE.paperShade, rnd, {
-      angle: -58,
-      gap: reading ? 3.6 : 2.8,
-      cover: 0.78,
-      opacity: reading ? 0.42 : 0.5,
-      edge: 0.4,
-      digits: reading ? 0 : 1,
-      piece: 12,
-      density: (x, y) => 0.1 + 0.9 * Math.max(0, 1 - inset(x, y) / (reading ? 9 : 12)) ** 1.4,
-    }) +
-    // Plain grain here, and little of it: behind text the paper only needs to not be flat.
-    `<path d="${panel}" fill="url(#${uid}-tooth)" opacity="${reading ? 0.05 : 0.08}"/>` +
-    drawnLine(panel, tonesOf(s), reading ? 1.7 : 1.4, rnd, { amp: 0.5 }) +
-    `<path d="${panel}" fill="none" stroke="url(#${uid}-tooth)" stroke-width="2.6" opacity="0.3"/>` +
-    (reading
+  const maxW = box.w - 10;
+  const dimInk = PALETTE.paperFaint;
+  // Each line is centred on its own band, between cap height and x-height.
+  let y = box.y + seam + (box.h - seam - f.height) / 2 + lead / 2 + size * 0.3;
+  let out = "";
+  const line = (l: Line, x: number, dim: boolean, max: number) => {
+    const left = x - Math.min(lineWidth(l, size), max) / 2;
+    const marks = dim
       ? ""
-      : `<path d="${wobble(rrect(box.x + 3, box.y + 3, box.w - 6, box.h - 6, 3), 0.3, rnd)}" fill="none" stroke="${s.deep}" stroke-width="0.5" opacity="0.6"/>`);
-  // At medium a hairline stroke in the ink's own colour thickens the serif's thin strokes.
-  const heavy = (c: string) => (reading ? ` stroke="${c}" stroke-width="0.32"` : "");
-  const line = (l: Line, x: number, dim: boolean, italic: boolean, maxWidth: number) => {
-    const ink = dim ? dimInk : PALETTE.paperInk;
-    const key = dim ? dimInk : s.deep;
-    return textLine(
-      l.map((w) => w),
-      { x, y, size, fill: ink, italic, maxWidth, extra: heavy(ink) },
-    ).replace(/<tspan font-weight="700">/g, `<tspan font-weight="700" fill="${key}"${heavy(key)}>`);
+      : boldRuns(l, size)
+          .map(
+            (b) =>
+              `M${r(left + b.from - 1)} ${r(y - size * 0.18)}L${r(left + b.to + 1)} ${r(y - size * 0.26)}`,
+          )
+          .join("");
+    return (
+      (marks
+        ? `<path d="${marks}" stroke="${s.accent}" stroke-width="${r(size * 0.86)}" opacity="0.26"/>`
+        : "") +
+      textLine(l, {
+        x,
+        y,
+        size,
+        fill: dim ? dimInk : PALETTE.paperInk,
+        key: dim ? dimInk : s.deep,
+        loss: dim ? dimInk : LOSS_INK,
+        maxWidth: max,
+      })
+    );
   };
-  for (const l of f.a) {
-    out += line(l, cx, dimA, false, textW);
-    y += lh;
+  const dimA = f.reversed.length > 0 && active === "reversed";
+  for (const l of f.upright) {
+    out += line(l, cx, dimA, maxW);
+    y += lead;
   }
-  if (f.b.length > 0) {
-    const ry = r(y - lh + (lh - size) / 2 + size * 0.2 + gap / 2 + size * 0.12);
-    out += `<path d="M${r(box.x + 10)} ${ry}H${r(box.x + box.w - 10)}" stroke="${s.deep}" stroke-width="${reading ? 1 : 0.7}" stroke-dasharray="1 3" stroke-linecap="round" opacity="0.75"/>`;
-    y += gap;
+  if (f.reversed.length > 0) {
+    const ry = r(y - lead / 2 - size * 0.3 + f.split / 2);
+    out += `<path d="M${r(box.x + 10)} ${ry}H${r(box.x + box.w - 10)}" stroke="${s.deep}" stroke-width="1" stroke-dasharray="1 3" stroke-linecap="round" opacity="0.75"/>`;
+    y += f.split;
   }
-  for (const [i, l] of f.b.entries()) {
+  const dimB = active === "upright";
+  const indent = size * REVERSED_INDENT;
+  for (const [i, l] of f.reversed.entries()) {
     if (i === 0) {
-      const lw = Math.min(lineWidth(l, size), textW - indent);
-      const gx = cx - (lw + indent) / 2 + 6;
-      out += glyph(
-        "reversed",
-        r(gx),
-        r(y - size * 0.34),
-        size * (reading ? 0.46 : 0.5),
-        dimB ? dimInk : s.deep,
-      );
-      out += line(l, cx + indent / 2, dimB, !reading, textW - indent);
-    } else out += line(l, cx, dimB, !reading, textW);
-    y += lh;
+      const lw = Math.min(lineWidth(l, size), maxW - indent);
+      const gx = cx - (lw + indent) / 2 + size * 0.4;
+      out += glyph("reversed", r(gx), r(y - size * 0.32), size * 0.44, dimB ? dimInk : s.deep);
+      out += line(l, cx + indent / 2, dimB, maxW - indent);
+    } else out += line(l, cx, dimB, maxW);
+    y += lead;
   }
   return out;
 };
@@ -973,20 +1148,17 @@ const overlays = (
   width: number,
   tiny: boolean,
   P: Paints,
-  readable = false,
+  reversed = false,
   turned = false,
-  /** Extra clearance at the art window's bottom edge (the poker tag ribbon straddles it). */
+  /** Height at the window's foot that the tag ribbon or the effect box covers. */
   edge = 0,
 ) => {
   let under = "";
   let over = "";
   let ring = "";
-  // The shade stays an even veil: strokes across it would cut through the effect text.
-  const shade = (o: number) =>
-    `<rect x="0" y="0" width="${width}" height="${H}" rx="12" fill="${HALO}" opacity="${o}"/>`;
-  // Dim wins over spent when both apply: an illegal target must never look brighter.
-  if (st.highlight === "dim") under += shade(0.5);
-  else if (st.spent) under += shade(0.34);
+  // Dim is an even, opaque-card veil in the table's night blue: set back, never see-through.
+  if (st.highlight === "dim")
+    under += `<rect x="0" y="0" width="${width}" height="${H}" rx="12" fill="#0A0A24" opacity="0.52"/>`;
   // The selection blue as a pencilled paint, defined only on a card that shows it.
   const sel =
     tiny || !(st.highlight === "selectable" || st.highlight === "selected" || st.focus)
@@ -1045,7 +1217,7 @@ const overlays = (
   if (st.sigils && st.sigils > 0) {
     const label = String(st.sigils);
     const fs = tiny ? 26 : 14;
-    const pillW = br * 2 + measure(label, fs, true) + (tiny ? 6 : 4);
+    const pillW = br * 2 + measure(label, fs, "bold") + (tiny ? 6 : 4);
     const pill = rrect(bx - br, by - br, pillW, br * 2, br);
     over += `<path d="${tiny ? pill : wobble(pill, 0.35, makeRng(13))}" fill="${HALO}" stroke="${P.ink}" stroke-width="${tiny ? 2.5 : 1.2}"/>`;
     over += symbol("sigil", bx, by, br * 0.62, P.ink);
@@ -1068,42 +1240,68 @@ const overlays = (
     // The ring is drawn after the overlays that define its paint only when it stands alone.
     if (ring === "") over = sel + over;
   }
-  if (readable)
-    over += drawnBadge(
-      "reversed",
-      art.x + art.w - br - xPad,
-      art.y + art.h - br - pad,
-      br,
-      PALETTE.ink,
-      P.ink,
-    );
-  if (st.spent) {
-    // Lower-right corner of the art window (mirroring ward and sigils); above the reversal badge.
-    const sy = turned
-      ? art.y + br + pad
-      : art.y + art.h - br - pad - (readable ? br * 2 + (tiny ? 6 : 4) : 0);
-    over += drawnBadge("spent", art.x + art.w - br - xPad, sy, br, PALETTE.ink, P.ink);
+  // The right-hand corner: the gilt reversal mark, then the hourglass beyond it.
+  let ry = turned ? art.y + br + pad : art.y + art.h - br - pad;
+  const rx = art.x + art.w - br - xPad;
+  if (reversed) {
+    over += giltMark(rx, ry, br, tiny);
+    ry -= step;
   }
+  if (st.spent)
+    over += drawnBadge("spent", rx, ry, br, EMBER_LIGHT, tiny ? EMBER_LIGHT : EMBER_LIGHT);
   return { under, over, ring };
 };
 
+/** The one mark of a reversed card: a small gilt coin with the two arrows cut into it. */
+const giltMark = (x: number, y: number, rad: number, tiny: boolean) => {
+  const coin = tiny ? circle(x, y, rad) : wobble(circle(x, y, rad), 0.3, makeRng(17));
+  return (
+    `<path d="${coin}" fill="${PALETTE.gold}" stroke="${HALO}" stroke-width="${tiny ? 4 : 2.6}"/>` +
+    (tiny
+      ? ""
+      : `<path d="${circle(x, y, rad - 1.5)}" fill="none" stroke="${PALETTE.goldLight}" stroke-width="1"/>`) +
+    glyph("reversed", x, y, rad * 0.68, "#1A0F08")
+  );
+};
+
+const EMBER = "#E8863A";
+const EMBER_LIGHT = "#FFD3A0";
+
 /**
- * The dim and spent shade over the art: besides the even veil that covers the whole face, the
- * art window (never the effect text) is hatched over in the dark pencil, as a drawing is shaded
- * out. `fill` is the window, filled with the `-veil` lay.
+ * A spent card has burned down: the picture keeps its colours, banked a little, and the rim is
+ * charred, with a live ember line where the char meets the card. Drawn over the face and under
+ * the corner marks and ports, which stay at full strength.
  */
-const veilHatch = (uid: string, fill: string) =>
-  layDef(`${uid}-veil`, {
-    color: HALO,
-    angle: 32,
-    gap: 3.3,
-    cover: 0.55,
-    opacity: 0.42,
-    tile: [59, 46],
-    seed: 9,
-  }) + fill;
-const windowFill = (b: Rect, type: CardDef["type"], uid: string) =>
-  `<path d="${windowPath(b, type)}" fill="url(#${uid}-veil)"/>`;
+const burnt = (
+  st: CardState,
+  H: number,
+  width: number,
+  size: CardSize,
+  uid: string,
+  window: string,
+) => {
+  if (!st.spent) return "";
+  const tiny = size === "tiny";
+  const rnd = makeRng(29);
+  const card = rrect(0, 0, width, H, 12);
+  const i = tiny ? 9 : 6.6;
+  const hole = rrectHole(i, i, width - i * 2, H - i * 2, 12 - i * 0.6);
+  const edge = tiny ? hole : wobble(hole, 1.5, rnd);
+  const dash = [22, 6, 9, 5, 34, 8, 14, 7].map((v) => r(v * (0.7 + rnd() * 0.6))).join(" ");
+  const line = (color: string, w: number, o: number, rest = "") =>
+    `<path d="${edge}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" opacity="${o}"${rest}/>`;
+  return (
+    `<path d="${card}" fill="#160A12" opacity="0.13"/>` +
+    `<path d="${window}" fill="url(#${uid}-bank)"/>` +
+    `<path d="${card}${edge}" fill="#130A0B" opacity="0.8"/>` +
+    line("#B4481A", tiny ? 7 : 5.5, 0.42) +
+    line(EMBER, tiny ? 3 : 1.6, 0.9) +
+    (tiny ? "" : line(EMBER_LIGHT, 1, 0.9, ` stroke-dasharray="${dash}"`))
+  );
+};
+/** The banked light over a spent card's picture: deepest at the foot, clear at the top. */
+const bankDef = (uid: string) =>
+  `<linearGradient id="${uid}-bank" x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stop-color="#160A12" stop-opacity="0.04"/><stop offset="1" stop-color="#160A12" stop-opacity="0.4"/></linearGradient>`;
 
 /**
  * The ward's dotted line: bone on a dark under-stroke, with the same colours and dash rhythm at
@@ -1121,90 +1319,131 @@ const wardLine = (d: string, tiny: boolean, dashes: string, offset: number) => {
 // Face
 // ---------------------------------------------------------------------------
 
+/**
+ * Drawing is the slow part (stroke geometry, a millisecond a card), and a card is drawn again
+ * whenever its state changes, though its frame, picture and parchment do not. Those are drawn
+ * once per card, size and look, with a placeholder for the ids, and reused.
+ */
+const memo = (limit: number) => {
+  const kept = new Map<string, string>();
+  return (key: string, draw: () => string) => {
+    const hit = kept.get(key);
+    if (hit !== undefined) {
+      // Back of the queue: what is on the table outlives what was scrolled past.
+      kept.delete(key);
+      kept.set(key, hit);
+      return hit;
+    }
+    const made = draw();
+    if (kept.size >= limit) {
+      const oldest = kept.keys().next();
+      if (!oldest.done) kept.delete(oldest.value);
+    }
+    kept.set(key, made);
+    return made;
+  };
+};
+const parts = memo(400);
+const faces = memo(400);
+
 const renderFace = (
   def: CardDef,
   size: CardSize,
   look: LookConfig,
   st: CardState,
-  uid: string,
-  painted?: PaintedResolver,
+  compact: boolean,
+  paintHref: string | undefined,
+  /** Identifies everything above except the state. */
+  base: string,
 ) => {
+  const uid = UID;
   const tiny = size === "tiny";
+  const reading = size === "medium";
   const s = schemeOf(def);
-  const L = layoutFor(def, look, size);
+  const L = layoutFor(def, look, size, compact);
   const P = paintsOf(uid, size, markColorOf(def, s));
   const { H } = L;
   const reversed = st.reversed === true;
   const readable = reversed && st.reversedView === "readable";
   const effectOnly = reversed && st.reversedView === "effect";
   const piece = ART[def.artId];
-  // Painted art, when this variant has a painting and the caller says where it lives.
-  const paintName = `${def.artId}.${s.pattern}`;
-  const paint = PAINTED[paintName];
-  const paintHref = paint ? painted?.(paintName, size === "large" ? "lg" : "sm") : undefined;
+  const paint = PAINTED[`${def.artId}.${s.pattern}`];
   const artBody = paintHref ? "" : drawArt(piece, def.artId, size, s, uid);
 
   // Seeded from the card, not its state: selecting or spending a card never moves its strokes.
-  const rnd = makeRng(hashStr(`${def.id}|${size}|${look.aspect}`));
-  let body = frame(H, W, s, def.type, size, uid, rnd);
-  const reading = size === "medium";
-  // The tag ribbon straddles the window's lower rim at medium, and in large poker with the name on top.
-  const ribbon =
-    def.tags.length === 0
-      ? 0
-      : reading
-        ? 15
-        : size === "large" && shortOf(look) && look.namePlacement === "top"
-          ? 14
-          : 0;
-  body +=
-    paint && paintHref
-      ? paintedWindow(paint, paintHref, L.art, uid, def.type, s, size, rnd, ribbon) +
-        // The tooth stops a little inside the rim, so the rim line keeps its grain.
-        tooth(
-          H,
+  const seeded = (part: string) => makeRng(hashStr(`${def.id}|${size}|${look.aspect}|${part}`));
+  const ground = parts(`${base}|ground`, () => {
+    const rnd = seeded("frame");
+    let out = frame(H, W, s, def.type, size, uid, rnd);
+    if (!tiny)
+      out += ornament(
+        uid,
+        s,
+        {
           W,
-          uid,
-          size,
-          windowPath(
-            { x: L.art.x + 2.5, y: L.art.y + 2.5, w: L.art.w - 5, h: L.art.h - 5 },
-            def.type,
-          ),
-        )
-      : artWindow(piece, L.art, uid, artBody, def.type, s, size, rnd, ribbon) +
-        tooth(H, W, uid, size);
-  // Ward: a dotted line just outside the art window's own outline, clear of every corner mark;
-  // drawn under the name and tag lines (the poker tag ribbon straddles the window rim).
+          H,
+          top: size === "large" ? 9.5 : 8.5,
+          side: [L.topY + L.medR + 7, (L.box?.y ?? H - 60) - 5],
+        },
+        seeded("ornament"),
+      );
+    out +=
+      paint && paintHref
+        ? paintedWindow(paint, paintHref, L.art, uid, def.type, s, size, rnd, L.foot) +
+          // The tooth stops a little inside the rim, so the rim line keeps its grain.
+          tooth(
+            H,
+            W,
+            uid,
+            size,
+            windowPath(
+              { x: L.art.x + 2.5, y: L.art.y + 2.5, w: L.art.w - 5, h: L.art.h - 5 },
+              def.type,
+            ),
+          )
+        : artWindow(piece, L.art, uid, artBody, def.type, s, size, rnd, L.foot) +
+          tooth(H, W, uid, size);
+    if (L.box)
+      out += parchment(
+        def,
+        s,
+        L.box,
+        uid,
+        seeded("parchment"),
+        reading,
+        size === "large" ? 1.6 : 1.4,
+      );
+    if (L.tagsY !== null && def.tags.length > 0)
+      out += tagLine(def, s, L.tagsY, W / 2, seeded("tags"), reading);
+    return out;
+  });
+  // Ward: a dotted line just outside the art window's own outline, clear of every corner mark.
   // Open along the bottom: sides and top only, so it never meets the tag line or the discs. A
   // dark under-stroke keeps it clear on bright grounds; dashes are spaced by path length and
   // start and end mid-gap, so both sides of the arch match.
   const e = tiny ? 5 : 3.4;
   const wardD = windowPath(
-    { x: L.art.x - e, y: L.art.y - e, w: L.art.w + e * 2, h: L.art.h + e },
+    { x: L.art.x - e, y: L.art.y - e, w: L.art.w + e * 2, h: L.art.h + e - L.foot },
     def.type,
   ).replace(/Z$/, "");
   const [dash, gap] = tiny ? [3, 2] : [2, 4 / 3];
   const ward = st.ward ? wardLine(wardD, tiny, `${dash} ${r(gap)}`, r(dash + gap / 2)) : "";
-  const medX = tiny ? 39 : 27;
-  // Suit and power are game information: on a spent or dim card they sit above the shade, in
-  // full colour, so the card stays identifiable.
+  // Suit, power, name and effect kinds are game information: they sit above a spent card's char
+  // and a dim card's veil, so the card stays identifiable.
   const corner =
     tiny || look.suitStyle === "symbol"
-      ? medallion(def, s, medX, L.topY, L.medR, rnd, tiny, P.mark) +
+      ? medallion(def, s, tiny ? 39 : 27, L.topY, L.medR, seeded("medallion"), tiny, P.mark) +
         pips(def.power, look, size, L.topY, L.pipR, P.ink)
       : "";
-  const lifted = st.spent === true || st.highlight === "dim";
-  // The ward line goes under the corner marks (on the 2:3 face they sit on the arch's shoulders,
-  // across its path), the name and the tag line; on a spent or dim card it is lifted above the
-  // shade with the other game information.
-  if (!lifted) body += ward + corner;
-  const name = L.nameY !== null ? nameLine(def, s, L.nameY, look, L.nameMax, P.ink) : "";
-  if (!(lifted && look.suitStyle === "name")) body += name;
-  const tags =
-    L.tagsY !== null && def.tags.length > 0 ? tagLine(def, s, L.tagsY, W / 2, rnd, reading) : "";
-  body += tags;
-  const box = L.box
-    ? effectBox(def, s, L.box, L.font, reversed ? "reversed" : "upright", uid, rnd, reading)
+  const name = L.nameY === null ? "" : nameLine(def, s, L.nameY, look, L.nameMax, P.ink, reversed);
+  const text = L.box
+    ? effectText(
+        s,
+        L.box,
+        L.box.text,
+        reversed ? "reversed" : "upright",
+        reading && L.tagsY !== null && look.namePlacement === "top" ? 3.5 : 0,
+      )
     : "";
   let kinds = "";
   if (tiny) {
@@ -1212,9 +1451,8 @@ const renderFace = (
     // style) and of the ward and selection rings. Three kinds pair the first two in one pill.
     const ks = kindsOf(def);
     const y = H - 34;
-    const ring = s.rim === PALETTE.gold ? PALETTE.gold : s.rim;
     const disc = (x0: number, x1: number, rad = 21) =>
-      `<rect x="${x0 - rad}" y="${y - rad}" width="${x1 - x0 + rad * 2}" height="${rad * 2}" rx="${rad}" fill="${HALO}" stroke="${ring}" stroke-width="2.5"/>`;
+      `<rect x="${x0 - rad}" y="${y - rad}" width="${x1 - x0 + rad * 2}" height="${rad * 2}" rx="${rad}" fill="${HALO}" stroke="${s.rim}" stroke-width="2.5"/>`;
     // Harm always takes the right-hand slot, even alone; otherwise the last of two or three kinds.
     const right = ks.length >= 2 || ks[0] === "harm" ? ks[ks.length - 1]! : undefined;
     const left = right ? ks.slice(0, -1) : ks;
@@ -1226,87 +1464,134 @@ const renderFace = (
         glyph(left[1]!, 52.4, y, 9.8, PALETTE.ink);
     if (right) kinds += disc(166, 166) + glyph(right, 166, y, 15.5, PALETTE.ink);
   }
-  // Effect kinds are game information too: lifted above the shade with the suit and power.
-  if (!lifted) body += kinds;
 
   // Ports: on a reversed card read upright, the table ports are the opposite sides.
   const sides = readable ? def.ports.map((p) => OPPOSITE[p]) : def.ports;
-  const faded = st.spent === true || st.highlight === "dim";
-  const ports = sides.map((p) => portMarker(p, H, W, look.portStyle, size, faded, P.ink)).join("");
+  const dim = st.highlight === "dim";
+  const ports = sides
+    .map((p) => portMarker(p, H, W, look.portStyle, size, dim, P.ink, mix(s.rim, s.light, 0.25)))
+    .join("");
 
   const rotate = reversed && !readable && !effectOnly;
   // Overlays stay upright (readable digits) and follow the art window when the card is turned.
   const art = rotate
     ? { x: W - L.art.x - L.art.w, y: H - L.art.y - L.art.h, w: L.art.w, h: L.art.h }
     : L.art;
-  const o = overlays(st, art, H, W, tiny, P, readable || effectOnly, rotate, ribbon ? 9 : 0);
-  // The spent / dim shade covers the whole face, effect box included; the ring sits under the ports.
+  const o = overlays(st, art, H, W, tiny, P, reversed, rotate, L.foot);
   const turn = (x: string) =>
     rotate ? `<g transform="rotate(180 ${W / 2} ${H / 2})">${x}</g>` : x;
-  const veil = lifted && !tiny ? veilHatch(uid, turn(windowFill(L.art, def.type, uid))) : "";
-  return {
-    H,
-    inner:
-      defs(uid, s, size, artBody, markColorOf(def, s)) +
-      drained(st, uid, turn(body + box)) +
-      o.under +
-      veil +
-      (lifted
-        ? `<g${st.highlight === "dim" ? ' opacity="0.75"' : ""}>${turn(ward + corner + kinds + (look.suitStyle === "name" ? name : ""))}</g>`
-        : "") +
-      o.ring +
-      turn(ports) +
-      o.over,
-  };
+  return (
+    parts(`${base}|defs`, () => defs(uid, s, size, artBody, markColorOf(def, s))) +
+    (st.spent ? bankDef(uid) : "") +
+    turn(ground + text) +
+    burnt(
+      st,
+      H,
+      W,
+      size,
+      uid,
+      rotate ? turnedWindow(L.art, def.type, H) : windowPath(L.art, def.type),
+    ) +
+    o.under +
+    `<g${dim ? ' opacity="0.8"' : ""}>${turn(ward + corner + name + kinds)}</g>` +
+    o.ring +
+    turn(ports) +
+    o.over
+  );
 };
-
-/** A spent card's face is drained of colour as well as shaded, so it never reads as merely dim. */
-const drained = (st: CardState, uid: string, inner: string) =>
-  st.spent
-    ? `<filter id="${uid}-spent"><feColorMatrix type="saturate" values="0.2"/></filter><g filter="url(#${uid}-spent)">${inner}</g>`
-    : inner;
 
 // ---------------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------------
 
-/**
- * Render a card as a standalone SVG string. `null`, the hidden placeholder, and `face: "down"`
- * render the card back. Output size is `cardDimensions(size, look, def.type)` unless `width` is given.
- */
-export const renderCard = (def: CardDef | null, o: RenderOptions = {}) => {
+/** Cards are told apart by identity, so a test card that borrows a real id gets its own faces. */
+const serials = new WeakMap<CardDef, number>();
+let serial = 0;
+const serialOf = (def: CardDef) => {
+  const known = serials.get(def);
+  if (known !== undefined) return known;
+  serials.set(def, ++serial);
+  return serial;
+};
+
+/** What a render really depends on: defaults filled in, and everything that cannot show dropped. */
+const resolve = (def: CardDef | null, o: RenderOptions) => {
   const size = o.size ?? "medium";
   const look: LookConfig = { ...DEFAULT_LOOK, ...o.look };
-  const st = o.state ?? {};
-  const uid = o.uid ?? "c" + hash(JSON.stringify([def?.id ?? null, size, look, st]));
-  const hidden = def === null || def.artId === "unknown" || st.face === "down";
-  const type = hidden ? "lesser" : def.type;
-  const dims = cardDimensions(size, look, type);
-  const width = o.width ?? dims.width;
-  const height = Math.round((width * dims.height) / dims.width);
-  const svg = (vw: number, vh: number, inner: string) =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}" width="${width}" height="${height}" font-family="${FONT}">${inner}</svg>`;
-  if (hidden) {
-    const H = ASPECT_HEIGHT[look.aspect];
-    const ov = overlays(
-      { highlight: st.highlight ?? "none", ward: st.ward === true },
-      { x: 28, y: 66, w: W - 56, h: H - 124 },
-      H,
-      W,
-      size === "tiny",
-      // The back defines no pencilled ink; only the selection blue, which the overlay brings.
-      { ...paintsOf(uid, size, PALETTE.ink), ink: PALETTE.ink },
-    );
-    // Ward on a face-down card: a dark dotted line inside the back's frame, since a bone line
-    // would vanish on the pale ground.
-    const i = size === "tiny" ? 20 : 13;
-    const wardBack = st.ward
-      ? `<rect x="${i}" y="${i}" width="${W - i * 2}" height="${H - i * 2}" rx="6" fill="none" stroke="#1B1C4A" stroke-width="${size === "tiny" ? 3.4 : 1.8}" pathLength="100" stroke-dasharray="2 1.333" stroke-dashoffset="2.667"/>`
-      : "";
-    return svg(W, H, renderBack(W, H, size, uid) + wardBack + ov.under + ov.ring + ov.over);
-  }
-  const f = renderFace(def, size, look, st, uid, o.painted);
-  return svg(W, f.H, f.inner);
+  const given = o.state ?? {};
+  const face = def === null || def.artId === "unknown" || given.face === "down" ? null : def;
+  const highlight = given.highlight ?? "none";
+  const width = o.width ?? CARD_WIDTHS[size];
+  const compact = size === "medium" && width < COMPACT_BELOW;
+  const st: CardState = face
+    ? {
+        highlight,
+        ward: given.ward === true,
+        spent: given.spent === true,
+        sigils: given.sigils ?? 0,
+        focus: given.focus === true,
+        reversed: given.reversed === true,
+        ...(given.reversed ? { reversedView: given.reversedView ?? "table" } : {}),
+      }
+    : { highlight, ward: given.ward === true };
+  const paint = face && paintedName(face);
+  const href = paint ? o.painted?.(paint, size === "large" ? "lg" : "sm") : undefined;
+  const base = `${face ? serialOf(face) : 0}|${size}${compact ? "c" : ""}|${look.aspect}|${look.namePlacement}|${look.suitStyle}|${look.portStyle}|${look.pipStyle}|${href ?? ""}`;
+  const key = `${base}|${highlight}|${st.ward}|${st.spent ?? ""}|${st.sigils ?? ""}|${st.focus ?? ""}|${st.reversed ? st.reversedView : ""}`;
+  return { size, look, face, st, width, compact, href, base, key };
+};
+
+/**
+ * Everything the drawing depends on, as one string: two calls with the same key draw the same
+ * card. Width is not in it, only the level of detail it picks, so a card shown with `fill` need
+ * not be drawn again when it is only resized.
+ */
+export const cardKey = (def: CardDef | null, o: RenderOptions = {}) => resolve(def, o).key;
+
+/** The card back, with a ward and a selection ring when it has them. */
+const renderHidden = (size: CardSize, look: LookConfig, st: CardState) => {
+  const uid = UID;
+  const H = ASPECT_HEIGHT[look.aspect];
+  const tiny = size === "tiny";
+  const ov = overlays(
+    st,
+    { x: 28, y: 66, w: W - 56, h: H - 124 },
+    H,
+    W,
+    tiny,
+    // The back defines no pencilled ink; only the selection blue, which the overlay brings.
+    { ...paintsOf(uid, size, PALETTE.ink), ink: PALETTE.ink },
+  );
+  // Ward on a face-down card: a dark dotted line inside the back's frame, since a bone line
+  // would vanish on the pale ground.
+  const i = tiny ? 20 : 13;
+  const wardBack = st.ward
+    ? `<rect x="${i}" y="${i}" width="${W - i * 2}" height="${H - i * 2}" rx="6" fill="none" stroke="#1B1C4A" stroke-width="${tiny ? 3.4 : 1.8}" pathLength="100" stroke-dasharray="2 1.333" stroke-dashoffset="2.667"/>`
+    : "";
+  return (
+    parts(`back|${size}|${look.aspect}`, () => renderBack(W, H, size, uid)) +
+    wardBack +
+    ov.under +
+    ov.ring +
+    ov.over
+  );
+};
+
+/**
+ * Render a card as a standalone SVG string. `null`, the hidden placeholder, and `face: "down"`
+ * render the card back. Output size is `cardDimensions(size, look)` unless `width` is given.
+ */
+export const renderCard = (def: CardDef | null, o: RenderOptions = {}) => {
+  const { size, look, face, st, width, compact, href, base, key } = resolve(def, o);
+  const H = ASPECT_HEIGHT[look.aspect];
+  const inner = faces(key, () =>
+    face ? renderFace(face, size, look, st, compact, href, base) : renderHidden(size, look, st),
+  );
+  const uid = o.uid ?? "c" + hash(key);
+  const box = o.fill
+    ? 'width="100%" height="100%"'
+    : `width="${width}" height="${Math.round((width * H) / W)}"`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" ${box} font-family="${FONT}">${inner.replaceAll(UID, uid)}</svg>`;
 };
 
 /** Just the art for one `artId` on its scheme's sky. For galleries. Lesser art takes a suit scheme. */

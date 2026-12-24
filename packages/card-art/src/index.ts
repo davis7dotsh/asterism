@@ -27,6 +27,7 @@ export {
   type CardState,
   type PaintedResolver,
   type RenderOptions,
+  cardKey,
   paintedName,
   renderArt,
   renderCard,

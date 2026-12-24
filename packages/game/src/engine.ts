@@ -26,6 +26,7 @@ import type {
   Action,
   ActionError,
   Amount,
+  CardDef,
   CardId,
   Cell,
   DeckList,
@@ -220,11 +221,12 @@ const removeFromMat = (d: Draft, card: CardId) => {
 const emptyCells = (d: Draft, mat: Seat) =>
   d.mats[mat].flatMap((s, i) => (s ? [] : [indexCell(d.config, i)]));
 
+/** What a card does when a path activates it, either way up. */
+export const effectsOfDef = (def: CardDef, reversed: boolean) =>
+  reversed && def.reversed ? def.reversed : def.effects;
+
 /** What a face-up card does when a path activates it. */
-export const effectsOf = (slot: Slot) => {
-  const def = getCard(slot.def);
-  return slot.reversed && def.reversed ? def.reversed : def.effects;
-};
+export const effectsOf = (slot: Slot) => effectsOfDef(getCard(slot.def), slot.reversed);
 
 /**
  * What a card on a path does, with an echo written out as the effects of the card before it.
@@ -981,7 +983,7 @@ const offer = (ctx: Ctx, seat: Seat, cards: readonly [CardId, CardId]) => {
 export const canOffer = (
   config: RulesConfig,
   p: { readonly offered: boolean; readonly hand: ReadonlyArray<unknown> },
-) => config.offering && !p.offered && p.hand.length >= 3;
+) => config.offering && !p.offered && p.hand.length >= Number(process.env.OH ?? 3);
 
 /** Shuffle the opening hand back into the deck and draw as many cards. */
 const mulligan = (ctx: Ctx, seat: Seat) => {
