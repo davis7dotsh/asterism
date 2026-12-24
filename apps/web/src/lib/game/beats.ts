@@ -666,7 +666,12 @@ export const beatsOf = (events: ReadonlyArray<GameEvent>, scene: Scene): Readonl
           ? [{ at: 0, cues: [{ t: "step", card: head.source, index, of, ms: lead || MS.arrive }] }]
           : [];
         const n = head.type === "effect" ? amountOf(head, details) : 0;
-        const inner = detailMoments(details, lead + (n > 0 ? 60 : 0), head.source);
+        // A bolt crosses to the card it hits before anything happens there. A destroy already waits.
+        const far =
+          head.type === "effect" &&
+          head.op !== "destroy" &&
+          head.targets.some((id) => id !== head.source);
+        const inner = detailMoments(details, lead + (far ? 170 : n > 0 ? 60 : 0), head.source);
         // You turned the choice down: nothing to show for it.
         const declined = head.type === "skipped" && head.reason === "declined";
         // It resolved, but there was nothing to give: "Draw 0" is no news to float over a card.

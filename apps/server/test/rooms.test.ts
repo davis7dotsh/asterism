@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import { Effect, Layer, Stream } from "effect";
-import { PRESET_DECKS, type GameEvent } from "@asterism/game";
-import type { RoomMessage } from "@asterism/protocol";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { DEFAULT_RULES, PRESET_DECKS, RulesConfig, type GameEvent } from "@asterism/game";
+import { type RoomMessage, RulesOverrides } from "@asterism/protocol";
 import * as Domain from "../src/domain.ts";
 import { Rooms } from "../src/rooms.ts";
 import { RoomStore, makeMemoryStore } from "../src/store.ts";
@@ -136,4 +136,10 @@ describe("decks are private", () => {
     expect(r.code).toBe("BadDeck");
     expect(r.message).toMatch(/duplicate .+: one copy per name/);
   });
+});
+
+test("every rule can be overridden over the wire, and a missing one is left to the server", () => {
+  const decode = Schema.decodeUnknownSync(RulesOverrides);
+  expect(decode({})).toEqual({});
+  expect(Object.keys(decode(DEFAULT_RULES)).sort()).toEqual(Object.keys(RulesConfig.fields).sort());
 });

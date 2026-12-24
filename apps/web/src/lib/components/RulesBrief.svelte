@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import CardFace from "@asterism/card-art/CardFace.svelte";
-  import { DEFAULT_RULES, type RulesConfig, getCard, previewInvoke } from "@asterism/game";
+  import { DEFAULT_RULES, OFFERING_GAP, type RulesConfig, getCard, previewInvoke } from "@asterism/game";
   import MiniMat from "#lib/lab/MiniMat.svelte";
   import { demoBoard, pathRow, resolutionRow, resonantRow } from "#lib/lab/boards.ts";
   import { sketch } from "#lib/lab/sketch.ts";
@@ -222,7 +222,8 @@
         <h3>Cards you do not need</h3>
         <p>
           {#if r.mulligan}Before you do anything else in the game, you may <b>redraw</b> your whole hand once.{/if}
-          {#if r.offering}Once a turn you may make an <b>offering</b>: put two hand cards under your deck to play one more card.{/if}
+          {#if r.offering}Once a turn, while your opponent has {OFFERING_GAP} more cards face up than you, you may make an <b>offering</b>: put two hand cards under your deck to play one more card.{/if}
+          {#if r.handLimit > 0}While you hold {r.handLimit} cards, effects bring you no more.{/if}
           When an effect makes you <b>discard</b>, you choose which card goes.
         </p>
       </div>

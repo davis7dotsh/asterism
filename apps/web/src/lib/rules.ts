@@ -55,7 +55,7 @@ export const RULE_CHOICES = [
     group: "Your turn",
     label: "Offering two hand cards for a play",
     options: [
-      { value: true, label: "Once a turn" },
+      { value: true, label: "When you are behind" },
       { value: false, label: "Not allowed" },
     ],
   } satisfies Choice<"offering">,

@@ -85,11 +85,14 @@ const LIMITS = {
   openingHand: [0, 10],
   turnLimit: [0, 200],
   sigilCap: [0, 20],
+  resonance: [0, 20],
+  soloInvokes: [0, 20],
+  handLimit: [0, 40],
 } as const;
 
 export const rulesFrom = (overrides: RulesOverrides): Result.Result<RulesConfig, RoomError> => {
   const rules = makeRules(overrides);
-  for (const key of ["cols", "rows", "openingHand", "turnLimit", "sigilCap"] as const) {
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
     const [lo, hi] = LIMITS[key];
     const v = rules[key];
     if (v < lo || v > hi) return Result.fail(roomError("BadRules", `${key} must be ${lo}..${hi}`));

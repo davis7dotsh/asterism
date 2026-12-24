@@ -84,7 +84,7 @@ for (const size of sizes) {
   // The large card for a mat card and for a Great Work, and the corner menu.
   for (const [name, sel] of [
     ["mat", "[data-card]"],
-    ["goal", ".head .goal"],
+    ["goal", ".head .work"],
   ] as const) {
     if (!flag(name)) continue;
     const el = p.locator(sel).first();

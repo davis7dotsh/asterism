@@ -246,18 +246,20 @@ export const LESSONS: ReadonlyArray<Lesson> = [
   {
     // 7 linked, 3 in hand, 1 play. Threshold gives one more and, resonating, another.
     id: "win",
-    goal: "Win: link 10 cards",
-    line: "Make Threshold resonate for plays",
-    hint: "Trace its row of 4, then fill the gaps",
+    goal: "Win: link 11 cards",
+    line: "End a path of 4+ on the Gate",
+    hint: "Trace down to the Gate, then fill gaps",
     learned: "Now try a whole game",
     mine: [
       ["far-lantern.root", 0, 0],
       ["cinder-vow.ember", 0, 1],
-      ["dawnbell.root", 2, 1],
-      ["saltline.root", 4, 1],
-      ["threshold.veil", 6, 1],
       ["survey-chain.root", 0, 2],
-      ["ashfall.ember", 0, 3],
+      ["ninefold-gate", 0, 3],
+      ["dawnbell.root", 2, 1],
+      ["survey-chain.tide", 4, 1],
+      ["astrolabe", 6, 1],
+      ["undertow.tide", 6, 0],
+      ["cairn.root", 6, 2],
     ],
     theirs: [
       ["wick.ember", 1, 1],
@@ -267,18 +269,19 @@ export const LESSONS: ReadonlyArray<Lesson> = [
       ["nettle.root", 4, 0],
       ["cairn.root", 4, 3],
     ],
-    hand: ["shroud.root", "far-lantern.veil", "chalk-sigil.ember"],
+    hand: ["shroud.root", "saltline.root", "chalk-sigil.ember"],
     plays: 1,
     way: [
-      trace("cinder-vow.ember", "dawnbell.root", "saltline.root", "threshold.veil"),
+      trace("dawnbell.root", "cinder-vow.ember", "survey-chain.root", "ninefold-gate"),
       play("shroud.root", 1, 1),
-      play("far-lantern.veil", 3, 1),
+      play("saltline.root", 3, 1),
       play("chalk-sigil.ember", 5, 1),
     ],
     met: (p) => p.state.winner === 0,
+    // The Gate gives two plays and leaves the constellation: 8 cards stay, and 3 fill the gaps.
     lost: (p) => {
       const ready = constellations(p.state, 0).some((c) => !c.spent && c.cards.length >= 4);
-      return biggest(p, 0) + toCome(p, ready ? 2 : 0) < 10;
+      return biggest(p, 0) + toCome(p, ready ? 2 : 0) < 11;
     },
   },
 ];

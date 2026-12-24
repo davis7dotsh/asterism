@@ -242,6 +242,9 @@
       {/if}
       {#if me.pathBonus > 0}<span class="count"><b>+{me.pathBonus}</b>path</span>{/if}
       {#if me.hexPlays > 0}<span class="count"><b>{me.hexPlays}</b>onto theirs</span>{/if}
+      {#if table.canUndo}
+        <button type="button" class="ui-btn push" onclick={() => table.undoStep()}>Undo{#if !compact}<kbd>Z</kbd>{/if}</button>
+      {/if}
     {/if}
   </div>
 

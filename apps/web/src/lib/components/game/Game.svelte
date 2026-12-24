@@ -43,8 +43,7 @@
     menu,
     notice = "",
   }: {
-    /** `autoEnd: false`: a turn with nothing left in it waits (the lessons). */
-    session: GameSession & { readonly autoEnd?: boolean };
+    session: GameSession;
     look: LookConfig;
     /** Room code, leave link and the like, drawn at the top of the corner menu. */
     menu?: Snippet;
@@ -228,8 +227,7 @@
   /** Both mats at once are an overview: condensed cards, whatever their size. Hover one to read it. */
   let matDetail = $derived.by(() => {
     if (!L.views) return detailFor(L.geo.w * L.scale);
-    // A mat alone is the close look: full faces from 76px, smaller than text is set for elsewhere.
-    return camera !== "both" && L.geo.w * L.scale >= 76 ? ("medium" as const) : ("tiny" as const);
+    return camera === "both" ? ("tiny" as const) : detailFor(L.geo.w * L.scale);
   });
   /** Where the path preview opens: over their mat, or on the side of yours the constellation is not on. */
   let previewBox = $derived.by(() => {

@@ -41,20 +41,6 @@ import {
 } from "../src/index.ts";
 
 const args = process.argv.slice(2);
-// TEMP-LOAD-LIMIT: this machine is overloaded, so sims run on Forge.
-if (!args.includes("--shard") && !process.env.FORGE_OUTPUT) {
-  console.error(
-    "[load limit] Running on Forge (owner's order). Call ~/.cache/asterism-pass/bin/fsim directly; for your own scripts: fsim --script file.ts [args]. A 224-game matrix takes about 8 s there, so use bigger samples. Never run sims or benchmarks locally.",
-  );
-  const { spawnSync } = await import("node:child_process");
-  process.exit(
-    spawnSync(
-      `${process.env.HOME}/.cache/asterism-pass/bin/fsim`,
-      args.filter((a, i) => a !== "--jobs" && args[i - 1] !== "--jobs"),
-      { stdio: "inherit" },
-    ).status ?? 1,
-  );
-}
 const flag = (name: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : undefined;

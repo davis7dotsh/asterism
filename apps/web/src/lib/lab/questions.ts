@@ -184,7 +184,7 @@ export const QUESTIONS: ReadonlyArray<Question> = [
       {
         id: "offer",
         label: "Offer two under your deck to play one more",
-        note: "Once a turn.",
+        note: "Once a turn, while they have 2 more cards face up than you.",
         rules: { offering: true },
       },
       { id: "keep", label: "Nothing: they wait in hand", rules: { offering: false } },

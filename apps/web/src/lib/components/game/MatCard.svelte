@@ -129,10 +129,6 @@
   </svg>
 {/if}
 
-{#if up && slot.reversed}
-  <span class="rev" aria-hidden="true"><svg viewBox="0 0 18 18"><path d="M6.3 13.2V5M3.9 7.4L6.3 4.8L8.7 7.4M11.7 4.8V13M9.3 10.6L11.7 13.2L14.1 10.6" /></svg></span>
-{/if}
-
 {#if slot.sigils > 0}
   <span class="sigils" aria-hidden="true">
     {#each Array.from({ length: Math.min(slot.sigils, 5) }, (_, i) => i) as i (i)}
@@ -227,10 +223,7 @@
     position: absolute;
     inset: 0;
     border-radius: 6px;
-    background: #07071c38;
-    box-shadow:
-      inset 0 0 0 1.4px #b0683088,
-      inset 0 -7px 9px -5px #ff8a3aa6;
+    box-shadow: inset 0 -7px 9px -5px #ff8a3aa6;
     opacity: 0;
     transition: opacity 260ms;
     pointer-events: none;
@@ -295,32 +288,6 @@
     stroke: color-mix(in srgb, #8ff0e6, #fff calc(var(--flare) * 100%));
     stroke-width: calc(1.5px + var(--flare) * 1.8px);
     opacity: 0.9;
-  }
-
-  /* Reversed: a gilt stud on the shoulder, across from the power. The ports stay clear. */
-  .rev {
-    position: absolute;
-    left: calc(100% - 10px);
-    top: -8px;
-    z-index: 2;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--px-burnish-gold) #d8b66a;
-    box-shadow:
-      0 0 0 1.6px #0a0612,
-      0 2px 4px #0008;
-    pointer-events: none;
-  }
-  .rev svg {
-    display: block;
-    width: 18px;
-    height: 18px;
-    fill: none;
-    stroke: #1a0f08;
-    stroke-width: 1.7;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 
   /* Sigils: stones set down the card's left edge, clear of the port below them. */

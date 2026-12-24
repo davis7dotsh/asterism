@@ -159,7 +159,7 @@ export class Helm {
         return { ...idle, id: "over", label: "Game over", key: undefined!, tone: "them" };
       return {
         id: "rematch",
-        label: s.rematchPending ? "Waiting…" : "Rematch",
+        label: s.rematchPending ? "Waiting…" : (s.rematchLabel ?? "Rematch"),
         tone: "go",
         disabled: s.rematchPending,
         run: () => s.rematch(),

@@ -104,7 +104,6 @@ play("random", 60, randomBot, [
   "invoked",
   "moved",
   "swapped",
-  "rotated",
   "destroyed",
   "returned",
   "discarded",
@@ -118,4 +117,4 @@ play("random", 60, randomBot, [
   "resonated",
   "echoed",
 ]);
-play("heuristic", 6, heuristicBot, ["invoked", "resonated"]);
+play("heuristic", 12, heuristicBot, ["invoked", "resonated", "rotated"]);

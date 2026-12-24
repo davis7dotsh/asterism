@@ -25,7 +25,7 @@ const WRONG: Record<string, ReadonlyArray<Move>> = {
   resonate: [trace("wick.ember", "saltline.root", "survey-chain.veil", "cinder-vow.ember")],
   break: [trace("saltline.root", "shroud.veil"), pickTheirs("wick.ember")],
   offer: [offer("saltline.root", "cairn.root")],
-  win: [trace("dawnbell.root", "saltline.root", "threshold.veil")],
+  win: [trace("dawnbell.root", "cinder-vow.ember", "survey-chain.root")],
 };
 
 /** The verdict after each step. */

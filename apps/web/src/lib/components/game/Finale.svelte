@@ -205,7 +205,7 @@
       <div class="deeds">
         {#if seat !== null}
           <button type="button" class="ui-btn ui-primary ui-big" disabled={table.session.rematchPending} onclick={() => table.session.rematch()}>
-            {table.session.rematchPending ? "Waiting for them…" : "Rematch"}
+            {table.session.rematchPending ? "Waiting for them…" : (table.session.rematchLabel ?? "Rematch")}
           </button>
           {#if table.session.changeSetup}
             <button type="button" class="ui-btn ui-big" onclick={() => table.session.changeSetup?.()}>Change deck</button>

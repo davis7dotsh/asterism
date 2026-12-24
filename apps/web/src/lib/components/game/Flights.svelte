@@ -348,7 +348,7 @@
   });
 
   /** As the mats do: a card big enough to read shows its text. */
-  const detail = (w: number) => (w >= 90 ? ("medium" as const) : ("tiny" as const));
+  const detail = (w: number) => (w >= 100 ? ("medium" as const) : ("tiny" as const));
 </script>
 
 <div class="flights" aria-hidden="true">

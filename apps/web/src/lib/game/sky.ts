@@ -224,9 +224,13 @@ export const wallsOf = (
   const slots = new Map(board.mats[mat].flatMap((s) => (s ? [[s.id, s] as const] : [])));
   const faced = sightlines(board, mat).filter((l) => l.hit && !l.connected);
   const met = new Set(faced.map((l) => pairKey(l.from, l.hit!)));
+  // A blocker between two cards is met from both sides: say so once.
+  const told = new Set<CardId>();
   const walls = faced.map((l): Wall => {
     const lit = hover === l.from || hover === l.hit;
     const down = slots.get(l.hit!)?.face === "down";
+    const label = lit && !told.has(l.hit!) ? (down ? "face down: blocks" : "no port back") : null;
+    if (label && down) told.add(l.hit!);
     return {
       key: `w:${l.from}:${l.port}`,
       at: wallAt(
@@ -235,7 +239,7 @@ export const wallsOf = (
       ),
       port: l.port,
       lit,
-      label: lit ? (down ? "face down: blocks" : "no port back") : null,
+      label,
     };
   });
   const h = hover ? slots.get(hover) : undefined;

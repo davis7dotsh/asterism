@@ -78,7 +78,14 @@ export const RulesOverrides = RulesConfig.mapFields((fields) => ({
   fullMat: Schema.optionalKey(fields.fullMat),
   hexPlay: Schema.optionalKey(fields.hexPlay),
   turnLimit: Schema.optionalKey(fields.turnLimit),
+  // These have a decoding default for old saves. Here a missing key must stay missing, so the
+  // server fills in today's rules.
   sigilCap: Schema.optionalKey(Schema.Int),
+  resonance: Schema.optionalKey(Schema.Int),
+  soloInvokes: Schema.optionalKey(Schema.Int),
+  handLimit: Schema.optionalKey(Schema.Int),
+  mulligan: Schema.optionalKey(Schema.Boolean),
+  offering: Schema.optionalKey(Schema.Boolean),
 }));
 export type RulesOverrides = typeof RulesOverrides.Type;
 

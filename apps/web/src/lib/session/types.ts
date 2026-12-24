@@ -52,6 +52,10 @@ export interface GameSession {
   /** Your last move, while it can still be taken back (practice only). */
   readonly undoable?: Action | null;
   undo?(): void;
+  /** False: a turn with nothing left in it waits instead of ending itself (the lessons). */
+  readonly autoEnd?: boolean;
+  /** What starting over is called here, when it is not a rematch. */
+  readonly rematchLabel?: string;
   /** What a good player would do now (practice only). */
   hint?(): Promise<Action | null>;
 }
