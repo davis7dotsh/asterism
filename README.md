@@ -40,7 +40,7 @@ The table has three views: your mat close up, theirs, or both at once with conde
 | ![Lobby](docs/screenshots/lobby.jpg) Open a room and share its code, or practise against the bot | ![Winning](docs/screenshots/finale.jpg) Completing a Great Work                                                 |
 | ![Library](docs/screenshots/library.jpg) The Library: every card, the rules and a glossary       | ![A card in the Library](docs/screenshots/card.jpg) One card: its suits, ports and the decks it is in           |
 | ![Deck builder](docs/screenshots/decks.jpg) Eight preset decks and a deck builder                | ![Design Lab](docs/screenshots/lab.jpg) The Design Lab: open rules questions you can pick an answer to and play |
-| ![A lesson](docs/screenshots/learn.jpg) Learn to play: seven lessons on a real table | |
+| ![A lesson](docs/screenshots/learn.jpg) Learn to play: seven lessons on a real table             |                                                                                                                 |
 
 ## What is here
 

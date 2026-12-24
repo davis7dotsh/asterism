@@ -61,7 +61,7 @@ One preset per Great Work (`PRESET_DECKS`), tuned on 8×4 with Sharp on both sid
 | `horizon` Edge to Edge     | The Unbroken Horizon | a constellation of 10+ spans all 8 columns | 49%  |
 | `winds` Four Quarters      | The Four Winds       | a constellation of 10+ holds all 4 corners | 51%  |
 
-Over 2,688 games (48 per ordered pairing): median 13 turns per player (p10 10, p90 20, never under 7) and 2% turn-cap draws. In the first half of them the first player won 55%, the loser stood at 70% of their goal, and a path held 3.39 cards, 16% of them a single card.
+Over 4,032 games (72 per ordered pairing): median 13 turns per player (p10 10, p90 20, never under 7) and 2% turn-cap draws. The first player won 54%, the loser stood at 70% of their goal, and a path held 3.39 cards, 16% of them a single card.
 
 Spatial DSL pieces (see `schema.ts`): `all(side, "row" | "column")` (the line through the card, same index on the enemy mat), `zone: "edge" | "corner"` on targets, `scope` on a single target (a choice from the line or lines through the card), the `leap(n)` condition (empty cells crossed by the step onto the card, recorded as `Frame.gap`), `fx.move(target, { slide: true })`, `fx.hexPlay(n)` (face-down plays onto the enemy mat, counted in `PlayerState.hexPlays`; the planted card stays its owner's), the `linkThrough` static, and the `corners` goal. `fx.echo()` stands for the effects of the card before it on the path (`echoedEffects`), `fx.recover()` takes a card back from the void, `CardDef.lost` is what a card does when it is destroyed, and the `behind` condition holds while the opponent has more face-up cards.
 
