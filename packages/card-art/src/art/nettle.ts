@@ -469,8 +469,8 @@ export const nettle: ArtPiece = {
     const isRoot = k.scheme.pattern === "root";
 
     // Rich botanical greens: cool deep emerald-forest shadows + fresh sunlit leaf tops + pale sage undersides + warm brown earth.
-    const leafFresh = k.tone("#6EC04A");
-    const leafDeep = k.tone("#1E5C2E");
+    const leafFresh = k.tone(isRoot ? "#4FA23E" : "#6EC04A");
+    const leafDeep = k.tone(isRoot ? "#0F4A34" : "#1E5C2E");
     const leafUnderside = k.tone("#92B87A");
     const mossTone = k.tone(k.local.moss);
     const earth = k.tone(k.local.earth);
@@ -750,26 +750,19 @@ export const nettle: ArtPiece = {
 
     const picture =
       // 1. Suit-dominant twilight sky.
-      // On Root: place a quieter, deeper dark forest shadow behind the sunlit upper shoot and bright leaves, with misty pale yellow-green haze to the right so green-on-green separates effortlessly at 107px!
+      // A pale mist stands behind the plant: green on green (and green on red) separates by value,
+      // dark leaves cut out against the light, which still reads at 107px.
       k.sky({
         horizon: 162,
         lift: isEmber ? 0.36 : 0.56,
         glow: {
-          at: isRoot ? [96, 126] : [74, 122],
-          r: 98,
-          color: isRoot ? k.suit.haze : k.suit.bright,
-          strength: isEmber ? 0.44 : 0.56,
+          at: [62, 112],
+          r: 116,
+          color: k.suit.bright,
+          strength: 0.8,
         },
       }) +
-      (isRoot
-        ? k.soft(
-            `<ellipse cx="52" cy="84" rx="54" ry="56" fill="${k.suit.deep}" opacity="0.72"/>`,
-            12,
-          )
-        : k.soft(
-            `<ellipse cx="118" cy="156" rx="46" ry="40" fill="${k.suit.deep}" opacity="0.28"/>`,
-            14,
-          )) +
+      k.glow(58, 104, isRoot ? 96 : 84, k.mix(k.suit.haze, k.light, 0.4), isRoot ? 1 : 0.75) +
       // 2. Rich warm brown earth mound across full k.view width.
       k.fill(
         moundD,
@@ -856,8 +849,10 @@ export const nettle: ArtPiece = {
         k.dir(stem.outline, 88) +
         leafDirAndMark("dir") +
         fallingWrap(k.dir(falling.outline, -44)),
-      // Keep leaf silhouettes painterly (only crisp on the falling hero leaf & stem).
-      crisp: fallingWrap(k.mark(falling.outline, 0.85)) + k.mark(stem.outline, 0.8),
+      crisp:
+        leafDirAndMark("mark") +
+        fallingWrap(k.mark(falling.outline, 0.85)) +
+        k.mark(stem.outline, 0.8),
       specks,
     };
   },

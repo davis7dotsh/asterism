@@ -10,7 +10,7 @@
   import type { Table } from "#lib/game/table.svelte.ts";
   import type { Helm } from "#lib/game/helm.svelte.ts";
   import { KIND_COLOR, OP_LABEL } from "#lib/game/geo.ts";
-  import { SIGNS, goalFor, goalUnit, raceOf } from "#lib/game/hud.ts";
+  import { SIGNS, raceOf } from "#lib/game/hud.ts";
   import { terms } from "#lib/terms.svelte.ts";
 
   let {
@@ -19,7 +19,8 @@
     width,
     height,
     compact = false,
-  }: { table: Table; helm: Helm; width: number; height: number; compact?: boolean } = $props();
+    touch = false,
+  }: { table: Table; helm: Helm; width: number; height: number; compact?: boolean; touch?: boolean } = $props();
 
   let view = $derived(table.shown!);
   let session = $derived(table.session);
@@ -40,7 +41,7 @@
   };
   const plural = (n: number, word: string) => `${word}${n === 1 ? "" : "s"}`;
   const turnOf = (name: string) => (name === "You" ? "Your turn" : `${name}’s turn`);
-  let tap = $derived(compact ? "Tap" : "Click");
+  let tap = $derived(touch ? "Tap" : "Click");
 
   /** An invoke of yours is playing out: say how far along it is. */
   let playing = $derived(table.animating && helm.step && table.myTurn ? helm.step : null);
@@ -61,7 +62,7 @@
   const promptLine = (p: NonNullable<typeof prompt>): string => {
     if (p.type === "chooseCell") return `Choose a lit cell for ${cardName(p.card)}`;
     if (p.type === "chooseDeckCard") return `Choose a card from your ${p.from === "void" ? "void" : "deck"}`;
-    if (p.type === "chooseHandCard") return `${cardName(p.source)} makes you lose one: choose it`;
+    if (p.type === "chooseHandCard") return `Choose the card ${cardName(p.source)} takes from you`;
     const picked = view.resolving?.picked;
     if (p.op === "swap" && picked) return `Choose a lit card to swap with ${cardName(picked)}`;
     // What happens to the card you pick, in a few words.
@@ -73,7 +74,7 @@
       flip: first?.face === "down" ? ": it flips face up" : ": it flips face down",
       destroy: ": it goes to the void",
       bounce: ": it goes back to hand",
-      ward: ": it will block the next enemy effect",
+      ward: ": it stops one enemy effect",
       mark: ": it gets a sigil, +1 power",
     };
     return `Choose a lit card${then[p.op] ?? ""}`;
@@ -100,10 +101,10 @@
     if (prompt) return { tone: "hint", text: promptLine(prompt) };
     if (playing) return { tone: "plain", text: playing.index < 0 ? "" : helm.did || cardName(playing.card) };
     if (mode.t === "offer")
-      return { tone: "hint", text: "Two hand cards go under your deck; you play one more" };
+      return { tone: "hint", text: "Two under your deck, one more play" };
     if (mode.t === "play") {
       const s = table.ghostSummary;
-      if (!s) return { tone: "hint", text: held || (compact ? "Tap a lit cell" : "Click a lit cell, or drag the card there") };
+      if (!s) return { tone: "hint", text: held || (touch ? "Tap a lit cell" : "Click a lit cell, or drag the card there") };
       const breaks = s.lost ? ` · breaks ${s.lost} ${plural(s.lost, "link")}` : "";
       if (s.enemy) return { tone: "plain", text: `Blocker on their mat${breaks}` };
       if (mode.placement === "down") return { tone: "plain", text: `Face-down blocker${breaks}` };
@@ -126,6 +127,8 @@
         if (resonance > 0 && n >= resonance) return { tone: "hint", text: "Resonance: the last card resolves twice" };
         if (resonance > 0 && n === resonance - 1 && helm.invoke && helm.invoke.most >= resonance)
           return { tone: "hint", text: "One more card and the last resolves twice" };
+        if (helm.invoke && n === helm.invoke.most && n > 1)
+          return { tone: "hint", text: `${tap} the last card again to invoke` };
         return { tone: "hint", text: `${tap} the next card along its links` };
       }
       if (next.t === "cut") return { tone: "hint", text: `${tap} to cut the path back to ${next.n}` };
@@ -142,18 +145,16 @@
     }
     if (seat !== null && table.myTurn) {
       if (foeRace.close)
-        return { tone: "danger", text: `${table.seatName(foe)} is ${steps(foeRace.left)} away: ${foeRace.current} of ${foeRace.target} ${goalUnit(goalFor(view, foe))}` };
+        return { tone: "danger", text: `${table.seatName(foe)} is ${steps(foeRace.left)} from winning` };
       if (helm.ending) return { tone: "plain", text: "Nothing left to do" };
       if (myRace?.close)
-        return { tone: "danger", text: `You are ${steps(myRace.left)} away: ${myRace.current} of ${myRace.target} ${goalUnit(goalFor(view, seat))}` };
+        return { tone: "danger", text: `You are ${steps(myRace.left)} from winning` };
       // Their turn as it was, until your first move; then what to do next.
-      const news = table.recap.at(-1);
-      if (news) return { tone: "them", text: news };
-      const can = table.playable.size > 0;
-      if (can && tally.ready > 0) return { tone: "hint", text: compact ? "Tap a card to play it, or a glowing one to invoke" : "Play a card, or click a glowing one to invoke it" };
-      if (can) return { tone: "hint", text: compact ? "Tap a card, then a lit cell" : "Click a card, then a lit cell" };
-      if (tally.ready > 0) return { tone: "hint", text: `${tap} a glowing card to invoke its ${terms.constellation}` };
-      return { tone: "hint", text: "Nothing left to do" };
+      const news = table.recap.findLast((l) => l.t === "mine") ?? table.recap.findLast((l) => l.t === "move");
+      if (news) return { tone: "them", text: news.text };
+      const next = table.advice;
+      if (!next) return null;
+      return { tone: "hint", text: next.t === "redraw" ? `${tap} a card, then a lit cell` : next.text };
     }
     // Their turn: what they are doing, as it happens.
     const said = table.narration;
@@ -164,6 +165,8 @@
 
   let recap = $derived(table.myTurn && mode.t === "idle" && !prompt && !playing ? table.recap : []);
   let open = $state(false);
+  /** The cards a line of theirs names, lit on the board while you point at it. */
+  const point = (cards: ReadonlyArray<string>) => (table.fresh = new Set(cards));
 
   const PLACEMENTS: ReadonlyArray<[Placement, string, string]> = [
     ["upright", "Upright", ""],
@@ -183,10 +186,10 @@
     {#if helm.hints && seat !== null && winner === null}
       <button
         type="button"
-        class={["tip", { off: !helm.canHint }]}
+        class={["tip", { off: !helm.canHint && !table.hinting, busy: table.hinting }]}
         disabled={!helm.canHint}
         title="Show me a move (H)"
-        onclick={() => helm.hint()}
+        onclick={() => void helm.hint()}
       >
         <svg viewBox="0 0 22 22" aria-hidden="true"><path d={SIGNS.hint.d} /><path d={SIGNS.hint.again} class="again" /></svg>Hint
       </button>
@@ -246,24 +249,27 @@
     {#if line?.tone === "them"}<i class="eye"></i>{/if}
     <p aria-live="polite">{line?.text ?? ""}</p>
     {#if recap.length > 1 || (recap.length === 1 && line?.tone === "danger")}
-      <button
-        type="button"
-        class="more"
-        aria-expanded={open}
-        onpointerenter={() => (open = true)}
-        onpointerleave={(e) => e.pointerType !== "touch" && (open = false)}
-        onfocus={() => (open = true)}
-        onblur={() => (open = false)}
-      >Their turn</button>
+      <!-- Everything they did, over the foot of the mats for as long as you look at it. -->
+      <div
+        class="their"
+        role="presentation"
+        onpointerenter={(e) => e.pointerType !== "touch" && (open = true)}
+        onpointerleave={(e) => {
+          if (e.pointerType !== "touch") open = false;
+          point([]);
+        }}
+      >
+        <button type="button" class="handle" aria-expanded={open} onclick={() => (open = !open)}>Their turn</button>
+        {#if open}
+          <ul class="recap">
+            {#each recap as l, i (i)}
+              <li class={l.t} onpointerenter={() => point(l.cards)}>{l.text}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     {/if}
   </div>
-
-  {#if open && recap.length}
-    <!-- Everything they did, over the foot of the mats for as long as you look at it. -->
-    <ul class="recap">
-      {#each recap as said, i (i)}<li>{said}</li>{/each}
-    </ul>
-  {/if}
 </div>
 
 <style>
@@ -323,6 +329,14 @@
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .tip.busy svg {
+    animation: think 1.6s linear infinite;
+  }
+  @keyframes think {
+    to {
+      rotate: 1turn;
+    }
   }
   .tip:hover:not(:disabled) {
     color: #fff;
@@ -494,7 +508,11 @@
     background: #e0857a;
     mask: var(--tx-lozenge) center / contain no-repeat;
   }
-  .more {
+  /* Holds the slip as well as its handle, so the pointer can go from one to the other. */
+  .their {
+    flex: none;
+  }
+  .handle {
     flex: none;
     font: inherit;
     font-size: 14px;
@@ -509,19 +527,19 @@
   .recap {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 6px);
+    bottom: calc(100% + 2px);
     z-index: 40;
     margin: 0;
     padding: 9px 16px 9px 13px;
     list-style: none;
     font-size: 15px;
+    font-weight: 400;
     line-height: 1.4;
     color: #f6ded6;
     background: var(--px-tooth), var(--tx-paper-oxblood), #1c0a12;
     border: 1px solid transparent;
     border-image: var(--tx-edge-salmon);
     border-radius: var(--radius);
-    pointer-events: none;
     animation: recap 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   @keyframes recap {
@@ -534,6 +552,13 @@
     padding-left: 17px;
     position: relative;
     white-space: nowrap;
+  }
+  .recap .score,
+  .recap .more {
+    color: #ffd9a0;
+  }
+  .recap li:hover {
+    color: #fff;
   }
   .recap li::before {
     content: "";

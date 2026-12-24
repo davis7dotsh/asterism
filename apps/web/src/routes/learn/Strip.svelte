@@ -5,7 +5,6 @@
   with the table, keeps under its dialogs and never covers a card, the hand or the dock.
 -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { tableLayout } from "#lib/game/layout.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
   import { lessonsDone } from "#lib/lessons/done.svelte.ts";
@@ -16,12 +15,10 @@
 
   let { session, look }: { session: LessonSession; look: LookConfig } = $props();
 
-  const PRACTICE = "/practice?deck=orrery&vs=choir&bot=gentle";
-
   let vw = $state(1280);
   let vh = $state(720);
   /** The opponent's score line, stretched to the free room around it. */
-  let box = $derived.by(() => {
+  const box = $derived.by(() => {
     const { cols, rows } = session.view.config;
     const L = tableLayout({ vw, vh, cols, rows, ratio: ratioOf(look), view: "both" });
     const { x, y, w, h } = L.far.head;
@@ -30,19 +27,12 @@
       : { x: x - 6, y: y - 8, w: w + 8, h: h + 10, wide: false };
   });
 
-  let lesson = $derived(session.lesson);
-  let verdict = $derived(session.verdict);
-  let line = $derived(
+  const lesson = $derived(session.lesson);
+  const verdict = $derived(session.verdict);
+  const line = $derived(
     verdict === "done" ? lesson.learned : verdict === "missed" || session.helped ? lesson.hint : lesson.line,
   );
 
-  const next = () => session.go(session.at + 1);
-  /** The one button, and what Enter does once the lesson has an outcome. */
-  const press = () => {
-    if (verdict === "missed") session.retry();
-    else if (!session.last) next();
-    else void goto(PRACTICE);
-  };
   const label = $derived(
     verdict === "missed" ? "Try again" : verdict === "playing" ? "Skip" : session.last ? "Practice" : "Next",
   );
@@ -78,7 +68,7 @@
     // Enter goes on once there is something to go on from; held over from an invoke it does nothing.
     if (e.key !== "Enter" || e.repeat || verdict === "playing") return;
     if (e.target instanceof Element && (node?.contains(e.target) || e.target.closest("[role=dialog], aside"))) return;
-    press();
+    session.press();
   }}
 />
 
@@ -96,7 +86,7 @@
     <p>{line}</p>
   </div>
   <div class="on">
-    <button type="button" class={["ui-btn", { "ui-primary": verdict !== "playing" }]} onclick={press}>{label}</button>
+    <button type="button" class={["ui-btn", { "ui-primary": verdict !== "playing" }]} onclick={() => session.press()}>{label}</button>
     <svg class="stars" width="104" height="14" aria-hidden="true">
       {#each stars as s, i (s.id)}
         {#if i < stars.length - 1}<path class={["link", { on: lessonsDone.has(s.id) }]} d={s.link} />{/if}

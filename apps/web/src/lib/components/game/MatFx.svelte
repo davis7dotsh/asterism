@@ -33,6 +33,13 @@
       }
     /** The path lights up from its end to its start. */
     | { readonly t: "sweep"; readonly segs: ReadonlyArray<Seg> }
+    /** A figure takes new light: it passes through every link it already had, `step` ms a link. */
+    | {
+        readonly t: "wave";
+        readonly segs: ReadonlyArray<Seg & { readonly depth: number }>;
+        readonly color: string;
+        readonly step: number;
+      }
     /** The link the focus just came through. */
     | { readonly t: "surge"; readonly seg: Seg }
     /** The last card rings like a bell and every string of the path sounds with it. */
@@ -91,6 +98,12 @@
           ><i style:--ms="{(m.ms / m.segs.length) * 1.6}ms" style:--wait="{(m.ms / m.segs.length) * (m.segs.length - 1 - i)}ms"></i></span
         >
       {/each}
+    {:else if m.t === "wave"}
+      {#each m.segs as s, i (i)}
+        <span class="run wave" style:transform={along(s)} style:width="{len(s)}px" style:--c={m.color}
+          ><i style:--ms="{m.step * 6}ms" style:--wait="{m.wait + s.depth * m.step}ms"></i></span
+        >
+      {/each}
     {:else if m.t === "surge"}
       <span class="run surge" style:transform={along(m.seg)} style:width="{len(m.seg)}px"><i style:--ms="{m.ms}ms" style:--wait="0ms"></i></span>
     {:else if m.t === "resonance" && !reduced}
@@ -112,8 +125,8 @@
         {#if !reduced}<i class="scratch" style:width="{l}px"></i>{/if}
         <span class="joint" style:left="{l > 40 ? l : l / 2}px">
           <i class="pool"></i>
-          <i class="flame"></i>
           {#if !reduced}
+            <i class="flame"></i>
             {#each sparks(m) as s, i (i)}
               <i class="spark" style:rotate="{s.a}deg" style:--r="{s.r}px" style:--d="{s.d}ms"></i>
             {/each}
@@ -126,13 +139,13 @@
         <i style:width="{l / 2}px"></i><i class="far" style:width="{l / 2}px" style:left="{l / 2}px"></i>
       </span>
     {:else if m.t === "label"}
-      <b class={["label", { below: m.below }]} style:left="{m.at.x}px" style:top="{m.at.y + (m.below ? 1 : -1) * geo.h * 0.5}px" style:--c={m.color} style:--k={m.k} style:--ms="{m.ms}ms" style:--wait="{m.wait}ms">
+      <b class={["label", { below: m.below, still: reduced }]} style:left="{m.at.x}px" style:top="{m.at.y + (m.below ? 1 : -1) * geo.h * 0.5}px" style:--c={m.color} style:--k={m.k} style:--ms="{m.ms}ms" style:--wait="{m.wait}ms">
         <span>{#if m.kind}{@html renderSymbol(m.kind, { color: m.color, size: 24 })}{/if}{m.text}</span>
       </b>
     {:else if m.t === "resonance"}
       <!-- Struck twice: the first ring is the card's, the second is the figure's. -->
-      {#each [0, 1, 2] as i (i)}
-        <i class="bell" style:left="{m.at.x}px" style:top="{m.at.y}px" style:--c={i === 1 ? "#fffaf0" : m.color} style:--ms="{m.ms * 1.7}ms" style:--wait="{i * m.ms * 0.24}ms" style:--to={2.1 + i * 0.5}></i>
+      {#each reduced ? [0] : [0, 1, 2] as i (i)}
+        <i class={["bell", { still: reduced }]} style:left="{m.at.x}px" style:top="{m.at.y}px" style:--c={i === 1 ? "#fffaf0" : m.color} style:--ms="{m.ms * 1.7}ms" style:--wait="{i * m.ms * 0.24}ms" style:--to={2.1 + i * 0.5}></i>
       {/each}
     {:else if m.t === "echo"}
       {#if !reduced}
@@ -140,12 +153,12 @@
           <i class="after" style:left="{m.from.x + (m.to.x - m.from.x) * (i / 5)}px" style:top="{m.from.y + (m.to.y - m.from.y) * (i / 5)}px" style:--ms="{m.ms * 1.3}ms" style:--wait="{i * m.ms * 0.16}ms"></i>
         {/each}
       {/if}
-      <span class="shade" style:left="{m.from.x}px" style:top="{m.from.y}px" style:--dx="{m.to.x - m.from.x}px" style:--dy="{m.to.y - m.from.y}px" style:--ms="{m.ms * 1.9}ms">
+      <span class={["shade", { still: reduced }]} style:left="{reduced ? m.to.x : m.from.x}px" style:top="{reduced ? m.to.y : m.from.y}px" style:--dx="{m.to.x - m.from.x}px" style:--dy="{m.to.y - m.from.y}px" style:--ms="{m.ms * 1.9}ms">
         <CardFace card={m.def} size={detail} {look} width={geo.w} state={{ face: "up" }} />
       </span>
     {:else if m.t === "wardbreak"}
       <span class="wardbreak" style:left="{m.at.x}px" style:top="{m.at.y}px" style:--ms="{m.ms}ms">
-        <i class="flare"></i>
+        <i class={["flare", { still: reduced }]}></i>
         {#if !reduced}
           {#each shards as a, i (i)}
             {@const ex = Math.max(-1, Math.min(1, Math.cos(a) * 1.42)) * (geo.w / 2 + 3)}
@@ -221,6 +234,9 @@
     background: linear-gradient(transparent, #ffd98a 26%, #fff 40% 60%, #ffd98a 74%, transparent);
     animation-name: surge;
   }
+  .wave i {
+    background: linear-gradient(transparent, var(--c) 28%, #fff 42% 58%, var(--c) 72%, transparent);
+  }
   @keyframes run {
     0% {
       transform: scaleX(0);
@@ -258,16 +274,21 @@
     background: linear-gradient(90deg, transparent, #ff9d3c 40%, #fff6d8 92%);
     transform-origin: 0 50%;
     opacity: 0;
-    animation: scratch 150ms cubic-bezier(0.5, 0, 0.9, 0.6) var(--wait) both;
+    animation: scratch calc(var(--ms) * 0.5) linear var(--wait) both;
   }
   @keyframes scratch {
     0% {
       transform: scaleX(0);
       opacity: 1;
+      animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6);
+    }
+    34% {
+      transform: scaleX(1);
+      opacity: 1;
     }
     100% {
       transform: scaleX(1);
-      opacity: 1;
+      opacity: 0;
     }
   }
   .joint {
@@ -278,20 +299,23 @@
     height: 260px;
     left: -130px;
     top: -130px;
-    background: radial-gradient(closest-side, #ffcf8066, #ff9a3c30 42%, transparent);
+    background: radial-gradient(closest-side, #ffcf8052, #ff9a3c22 42%, transparent);
     opacity: 0;
-    animation: pool var(--ms) ease-out calc(var(--wait) + 120ms) both;
+    animation: pool var(--ms) ease-out calc(var(--wait) + var(--ms) * 0.13) both;
   }
   @keyframes pool {
     12% {
       opacity: 1;
       scale: var(--k);
     }
-    30% {
-      opacity: 0.72;
+    26% {
+      opacity: 0.6;
     }
-    38% {
-      opacity: 0.86;
+    34% {
+      opacity: 0.74;
+    }
+    60% {
+      opacity: 0.2;
     }
     100% {
       opacity: 0;
@@ -310,7 +334,7 @@
     -webkit-mask: radial-gradient(closest-side, #000 52%, transparent);
     mask: radial-gradient(closest-side, #000 52%, transparent);
     opacity: 0;
-    animation: flame calc(var(--ms) * 0.72) ease-out calc(var(--wait) + 110ms) both;
+    animation: flame calc(var(--ms) * 0.72) ease-out calc(var(--wait) + var(--ms) * 0.12) both;
   }
   @keyframes flame {
     0% {
@@ -345,7 +369,7 @@
     background: linear-gradient(90deg, var(--c), #fff);
     transform-origin: 0 50%;
     opacity: 0;
-    animation: spark calc(var(--ms) * 0.55) cubic-bezier(0.1, 0.7, 0.3, 1) calc(var(--wait) + 120ms + var(--d)) both;
+    animation: spark calc(var(--ms) * 0.55) cubic-bezier(0.1, 0.7, 0.3, 1) calc(var(--wait) + var(--ms) * 0.13 + var(--d)) both;
   }
   @keyframes spark {
     0% {
@@ -612,6 +636,24 @@
     100% {
       opacity: 0;
       scale: 1.1;
+    }
+  }
+  /* Less motion: the same marks, in place, coming and going. */
+  .label.still span,
+  .still:is(.bell, .shade, .flare) {
+    animation-name: appear;
+  }
+  .still.bell {
+    scale: 1.12;
+  }
+  @keyframes appear {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    18%,
+    64% {
+      opacity: 0.9;
     }
   }
   .shard {

@@ -68,6 +68,8 @@ export type Taste = {
   readonly husk: number;
   readonly ward: number;
   readonly open: number;
+  /** What it costs a player to have a face-down card back: about one play. */
+  readonly mend: number;
   /** Extra worth of being one, two or three steps from winning, on the move and waiting. */
   readonly brink: readonly [number, number, number];
   readonly dread: readonly [number, number, number];
@@ -82,6 +84,7 @@ export const TASTE: Taste = {
   husk: 3,
   ward: 3,
   open: 0.8,
+  mend: 26,
   brink: [90, 40, 15],
   dread: [180, 80, 30],
 };
@@ -133,10 +136,14 @@ export type Seen = {
   readonly goal: Goal;
   readonly taste: Taste;
   readonly worth: Worth;
+  /** `taste.mend` for this player's cards. */
+  readonly mend: number;
   /** Whether this player is on the move, so near wins are discounted by a turn for the other. */
   brink: readonly [number, number, number];
   /** Power the other mat's statics add here. */
   bonus: number;
+  /** Extra cards the next path may hold this turn. */
+  stretch: number;
   behind: boolean;
   /** Cards in the other player's void (The Unmaking). */
   lost: number;
@@ -148,6 +155,8 @@ export type Seen = {
   readonly foeDown: { readonly row: Int8Array; readonly col: Int8Array };
   /** Cells a search may visit before it settles for what it has. */
   budget: number;
+  /** Stands for everything above that a path's worth depends on, in the cache of searches. */
+  stamp: number;
 };
 
 export const readSide = (state: GameState, mat: Seat): Side => {
@@ -181,12 +190,14 @@ const plainWorth = (t: Taste, state: GameState, seat: Seat): Worth => {
   const foe = state.players[other(seat)];
   const goal = goalOf(p.greatWork);
   const step = goal.type === "opponentVoid" ? 330 / goal.n : 0;
-  const left = p.deck.length;
+  const { handLimit } = state.config;
+  const full = handLimit > 0 && p.hand.length >= handLimit;
+  const left = full ? 0 : p.deck.length;
   return {
     play: p.hand.length > 0 ? t.play : t.play / 3,
     draw: left > 0 ? t.draw : 0,
     search: left > 0 ? t.draw * 1.5 : 0,
-    recover: p.void.length > 0 ? t.draw * 1.3 : t.draw * 0.2,
+    recover: full ? 0 : p.void.length > 0 ? t.draw * 1.3 : t.draw * 0.2,
     hex: 8,
     shape: 5,
     flip: 10,
@@ -215,6 +226,12 @@ export type Table = {
   readonly sides: readonly [Side, Side];
   readonly seen: readonly [Seen, Seen];
 };
+
+/**
+ * Turning a card down costs both players a play, so on its own it is an even trade, and two careful
+ * bots would make it every turn to the end of time. It counts for less the longer a game runs.
+ */
+const patience = (turn: number) => Math.max(0.3, 1 - Math.max(0, turn - 10) / 25);
 
 /** Facts about `seat` that change as cards come and go, brought up to date with the mats. */
 export const refresh = (table: Table, seat: Seat) => {
@@ -253,8 +270,10 @@ export const readTable = (state: GameState, taste: Taste): Table => {
       goal: goalOf(p.greatWork),
       taste,
       worth: plainWorth(taste, state, seat),
+      mend: taste.mend * (seat === state.active ? 1 : patience(state.turn)),
       brink: seat === state.active ? taste.brink : taste.dread,
       bonus: 0,
+      stretch: seat === state.active ? p.pathBonus : 0,
       behind: false,
       lost: state.players[other(seat)].void.length,
       longest: p.longestPath,
@@ -263,6 +282,7 @@ export const readTable = (state: GameState, taste: Taste): Table => {
       foeUp: lineCounts(foe, config.cols, config.rows, 1),
       foeDown: lineCounts(foe, config.cols, config.rows, 0),
       budget: goalOf(p.greatWork).type === "pathLength" ? 900 : 260,
+      stamp: 0,
     };
   };
   const table: Table = { sides, seen: [seenFor(0), seenFor(1)] };
@@ -270,11 +290,30 @@ export const readTable = (state: GameState, taste: Taste): Table => {
   return table;
 };
 
+const mix = (h: number, v: number) => Math.imul(h ^ v, 0x9e3779b1) ^ (h >>> 15);
+
+/** Call once the prices of a table are settled, before measuring with it. */
+export const stamp = (table: Table) => {
+  for (const seen of table.seen) {
+    let h = mix(seen.behind ? 7 : 3, seen.cols * 64 + seen.resonance * 8 + seen.sigilCap);
+    for (const v of Object.values(seen.worth)) h = mix(h, Math.round(v * 256));
+    seen.stamp = h;
+  }
+};
+
+/**
+ * Best path of each constellation met lately. A turn tries hundreds of boards that differ in one
+ * card, so most constellations on them have been searched before.
+ */
+const searched = new Map<number, { readonly best: number; readonly longest: number }>();
+const SEARCHED_MAX = 40_000;
+
 /**
  * Price harm by what it would really undo: how far each player's position falls when their best
  * card goes face down. Done once a decision, then used for every path that could flip or destroy.
  */
 export const priceHarm = (table: Table) => {
+  stamp(table);
   for (const seat of [0, 1] as const) {
     const victim = other(seat);
     const side = table.sides[victim];
@@ -294,8 +333,9 @@ export const priceHarm = (table: Table) => {
     }
     const w = table.seen[seat].worth;
     const share = table.seen[seat].taste.threat;
-    w.flip = share * Math.min(70, Math.max(2, 0.8 * worst));
-    w.destroy = w.flip + 5 * share + (w.destroy - 14);
+    const lost = Math.max(2, 0.8 * worst);
+    w.flip = share * Math.min(table.seen[victim].mend, lost);
+    w.destroy = share * (Math.min(70, lost) + 5) + (w.destroy - 14);
     w.burn = husks > 0 ? 7 * share + (w.destroy - w.flip) : 2;
     const own = table.sides[seat];
     let down = 0;
@@ -303,6 +343,7 @@ export const priceHarm = (table: Table) => {
       if (own.def[i]! > 0 && !own.up[i] && own.mine[i] && LESSER[own.def[i]!]) down++;
     w.raise = down > 0 ? 0.7 * w.play : 0;
   }
+  stamp(table);
 };
 
 // ---------------------------------------------------------------------------
@@ -325,6 +366,14 @@ const perBefore = new Float64Array(MAX);
 const leapNeed = new Uint8Array(MAX);
 const leapGain = new Float64Array(MAX);
 const hides = new Uint8Array(MAX);
+/** Cards whose worth depends on more than their own constellation: "each card in this row". */
+const WIDE = DEFS.map((d) =>
+  [d.effects, d.reversed ?? []].some((list) =>
+    list.some(
+      (e) => "target" in e && e.target.pick === "all" && e.target.scope !== "constellation",
+    ),
+  ),
+);
 const echoes = new Uint8Array(MAX);
 const onPath = new Uint8Array(MAX);
 const trail = new Int16Array(MAX);
@@ -412,6 +461,9 @@ const price = (
       return w.discard * e.n;
     case "echo":
       return 0;
+    // Worth something only with another path to walk after it: planning the turn finds that out.
+    case "extendPath":
+      return 2;
     case "swap":
       return e.side === "enemy" ? 0.7 * w.flip : w.shape;
     default: {
@@ -431,7 +483,7 @@ const price = (
         case "mark":
           return w.mark * amount(e.n) * cards;
         case "destroy":
-          return (t.pick !== "self" && t.face === "down" ? w.burn : w.destroy) * cards;
+          return (t.face === "down" ? w.burn : w.destroy) * cards;
         case "bounce":
           return hostile ? w.flip : 0;
         case "flip":
@@ -466,8 +518,7 @@ const inReach = (e: CardEffect, cell: number, side: Side, seen: Seen, size: numb
   if (t.scope === "constellation") return Math.min(6, size);
   if (t.side === "enemy") {
     const line = t.face === "down" ? seen.foeDown : seen.foeUp;
-    const n =
-      (t.scope === "column" ? 0 : line.row[y]!) + (t.scope === "row" ? 0 : line.col[x]!);
+    const n = (t.scope === "column" ? 0 : line.row[y]!) + (t.scope === "row" ? 0 : line.col[x]!);
     return Math.min(3, n);
   }
   let n = 0;
@@ -579,6 +630,54 @@ const link = (side: Side, seen: Seen) => {
   return own;
 };
 
+/** For an empty cell: the nearest card each way, N E S W, or -1. */
+const near = new Int16Array(MAX * 4);
+
+/** Read what each empty cell looks out on, before asking `lonely` about it. */
+export const survey = (side: Side, seen: Seen) => {
+  link(side, seen);
+  const { cols, rows } = seen;
+  for (let i = 0; i < cols * rows; i++) {
+    if (side.def[i]! >= 0) continue;
+    const x = i % cols;
+    const look = (from: number, by: number, steps: number) => {
+      for (let k = 0, c = from; k < steps; k++, c += by) if (side.def[c]! >= 0) return c;
+      return -1;
+    };
+    near[i * 4] = look(i - cols, -cols, (i - x) / cols);
+    near[i * 4 + 1] = look(i + 1, 1, cols - 1 - x);
+    near[i * 4 + 2] = look(i + cols, cols, rows - 1 - (i - x) / cols);
+    near[i * 4 + 3] = look(i - 1, -1, x);
+  }
+};
+
+/**
+ * How open a card played in this empty cell would be, or -1 if it would link to something or come
+ * between two linked cards. Cards that touch nothing are worth much the same wherever they lie.
+ */
+export const lonely = (seen: Seen, cell: number, def: number, up: boolean, reversed: boolean) => {
+  const { cols, rows } = seen;
+  const mine = !up ? 0 : reversed && seen.rotate ? turn(UPRIGHT[def]!) : UPRIGHT[def]!;
+  let open = 0;
+  for (let d = 0; d < 4; d++) {
+    const n = near[cell * 4 + d]!;
+    if (n >= 0 && next[n * 4 + ((d + 2) & 3)]! >= 0) return -1;
+    if (!(mine & (1 << d))) continue;
+    if (n >= 0 && ports[n]! & (1 << ((d + 2) & 3))) return -1;
+    const x = cell % cols;
+    const room =
+      d === 0
+        ? (cell - x) / cols
+        : d === 1
+          ? cols - 1 - x
+          : d === 2
+            ? rows - 1 - (cell - x) / cols
+            : x;
+    if (room > 0 && (n < 0 || Math.abs(n - cell) > (d % 2 ? 1 : cols))) open += 1 + 0.1 * room;
+  }
+  return open;
+};
+
 /** Gather the constellation holding `cell` into `members` from `start` on. Returns its size. */
 const gather = (cell: number, id: number, start: number) => {
   let end = start;
@@ -662,9 +761,18 @@ export const measure = (side: Side, seen: Seen) => {
     let spent = false;
     let corners = 0;
     let tags = 0;
+    let wide = false;
+    let h1 = seen.stamp;
+    let h2 = size;
     for (let k = 0; k < size; k++) {
       const c = members[k]!;
       const cd = side.def[c]!;
+      if (WIDE[cd]) wide = true;
+      // The links too: a card outside the constellation can cut one inside it.
+      const look = ((next[c * 4 + 1]! + 1) << 16) | ((next[c * 4 + 2]! + 1) << 8) | side.sig[c]!;
+      const card = (cd << 9) | (c << 2) | (side.rev[c]! << 1) | side.ward[c]!;
+      h1 = mix(mix(h1, look), card);
+      h2 = mix(mix(h2, card), look);
       power += POWER[cd]! + side.sig[c]!;
       xs |= 1 << (c % cols);
       ys |= 1 << Math.floor(c / cols);
@@ -675,10 +783,15 @@ export const measure = (side: Side, seen: Seen) => {
     }
     const columns = bits(xs);
     const rowsHeld = bits(ys);
-    const reach = Math.min(size, Math.max(0, power) + seen.jumps);
+    const reach = Math.min(size, Math.max(0, power) + seen.jumps + (spent ? 0 : seen.stretch));
     hunt.best = 0;
     hunt.longest = 0;
-    if (reach > 0) {
+    const key = (mix(h1, reach) >>> 0) * 0x200000 + (h2 & 0x1fffff);
+    const known = wide ? undefined : searched.get(key);
+    if (known) {
+      hunt.best = known.best;
+      hunt.longest = known.longest;
+    } else if (reach > 0) {
       for (let k = 0; k < size; k++) weigh(members[k]!, side, seen, size, columns, rowsHeld);
       hunt.nodes = 0;
       hunt.budget = seen.budget;
@@ -686,6 +799,10 @@ export const measure = (side: Side, seen: Seen) => {
       hunt.resonance = seen.resonance;
       hunt.cols = cols;
       for (let k = 0; k < size && hunt.nodes < hunt.budget; k++) walk(members[k]!, 0, 0, -1);
+      if (!wide) {
+        if (searched.size > SEARCHED_MAX) searched.clear();
+        searched.set(key, { best: hunt.best, longest: hunt.longest });
+      }
     }
     if (reach === 1) {
       if (hunt.best > bestSolo) bestSolo = hunt.best;
@@ -757,7 +874,9 @@ export const measure = (side: Side, seen: Seen) => {
     case "pathLength":
       // Only an invoke wins it, so the road being there counts as one step short.
       left = seen.longest >= goal.n ? 0 : Math.max(1, goal.n - current);
-      ratio = (Math.min(current, goal.n) + Math.min(0.9, 0.3 * Math.max(0, near - current))) / (goal.n + 0.5);
+      ratio =
+        (Math.min(current, goal.n) + Math.min(0.9, 0.3 * Math.max(0, near - current))) /
+        (goal.n + 0.5);
       break;
     case "sigils":
       left = Math.ceil((goal.n - sigils) / 2);
@@ -771,6 +890,8 @@ export const measure = (side: Side, seen: Seen) => {
       ratio = current + (0.4 * Math.min(2, cornersAll)) / (goal.n + goal.size);
       break;
   }
+  // A sigil is a star that stays, whatever the Great Work.
+  if (goal.type !== "sigils") score += 1.5 * Math.min(12, sigils);
   if (left <= 0) score += 5000;
   const r = ratio > 1 ? 1 : ratio;
   score += 300 * r + 300 * r * r * r;
@@ -784,10 +905,36 @@ export const measure = (side: Side, seen: Seen) => {
   return score;
 };
 
+/**
+ * How good a mat is, counting that its owner can turn one card face up again with a play. Without
+ * this a flip looks like a card destroyed, and two bots spend the whole game flipping each other's.
+ */
+export const mended = (side: Side, seen: Seen) => {
+  const plain = measure(side, seen);
+  const { left, ratio, now } = reading;
+  const { brink } = seen;
+  let best = plain;
+  // Turning it up takes the play that would have finished the Great Work.
+  seen.brink = [brink[1], brink[2], 0];
+  for (let i = 0; i < side.def.length; i++) {
+    if (side.def[i]! <= 0 || side.up[i] || !side.mine[i]) continue;
+    side.up[i] = 1;
+    const v = measure(side, seen);
+    if (reading.left > 0 && v - seen.mend > best) best = v - seen.mend;
+    side.up[i] = 0;
+  }
+  seen.brink = brink;
+  reading.left = left;
+  reading.ratio = ratio;
+  reading.now = now;
+  return best;
+};
+
 /** Cards in hand: the first few are plays to come, later ones are only good for an offering. */
 const handWorth = (n: number, draw: number) => {
   let v = 0;
-  for (let i = 0; i < n; i++) v += draw * (i < 2 ? 1.5 : i < 4 ? 1.1 : i < 7 ? 0.8 : i < 10 ? 0.4 : 0.1);
+  for (let i = 0; i < n; i++)
+    v += draw * (i < 2 ? 1.5 : i < 4 ? 1.1 : i < 7 ? 0.8 : i < 10 ? 0.4 : 0.1);
   return v;
 };
 
@@ -822,21 +969,25 @@ export const routes = (side: Side, seen: Seen, perGroup: number, budget: number)
       ys |= 1 << Math.floor(c / cols);
       if (side.spent[c]) spent = true;
     }
-    const reach = Math.min(size, Math.max(0, power) + seen.jumps);
+    const reach = Math.min(size, Math.max(0, power) + seen.jumps + (spent ? 0 : seen.stretch));
     if (spent || reach === 0) continue;
     const solo = seen.soloLimit === 0 || seen.solos < seen.soloLimit;
-    for (let k = 0; k < size; k++)
-      weigh(members[k]!, side, seen, size, bits(xs), bits(ys));
+    for (let k = 0; k < size; k++) weigh(members[k]!, side, seen, size, bits(xs), bits(ys));
     const kept: { cells: number[]; value: number; key: number }[] = [];
     let longest: { cells: number[]; value: number } | null = null;
     found = (value, length) => {
       if (length === 1 && !solo) return;
-      if (!longest || length > longest.cells.length || (length === longest.cells.length && value > longest.value))
+      if (
+        !longest ||
+        length > longest.cells.length ||
+        (length === longest.cells.length && value > longest.value)
+      )
         longest = { cells: Array.from(trail.subarray(0, length)), value };
       const floor = kept.length < perGroup ? -Infinity : kept[kept.length - 1]!.value;
       if (value <= floor) return;
       let key = trail[length - 1]! * 7919;
-      for (let k = 0; k < length; k++) key = (key + Math.imul(trail[k]! + 1, 40503) * (trail[k]! + 3)) | 0;
+      for (let k = 0; k < length; k++)
+        key = (key + Math.imul(trail[k]! + 1, 40503) * (trail[k]! + 3)) | 0;
       const same = kept.findIndex((x) => x.key === key);
       if (same >= 0) {
         if (kept[same]!.value >= value) return;
@@ -860,7 +1011,11 @@ export const routes = (side: Side, seen: Seen, perGroup: number, budget: number)
     found = null;
     out.push(...kept.map(({ cells: path, value }) => ({ cells: path, value })));
     const far = longest as { cells: number[]; value: number } | null;
-    if (far && seen.goal.type === "pathLength" && !kept.some((x) => x.cells.length >= far.cells.length))
+    if (
+      far &&
+      seen.goal.type === "pathLength" &&
+      !kept.some((x) => x.cells.length >= far.cells.length)
+    )
       out.push(far);
   }
   return out.sort((a, b) => b.value - a.value);

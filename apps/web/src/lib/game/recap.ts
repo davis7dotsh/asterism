@@ -70,7 +70,7 @@ export const recapOf = (
       const names =
         on.length > 2
           ? `${on.length} of ${mat === me ? "your" : `${who}’s`} cards`
-          : list(on.map((x) => owned(x.card, mat, x.def)));
+          : list(on.map((x) => (x.card === source ? "itself" : owned(x.card, mat, x.def))));
       say(text(names), [source, ...on.map((x) => x.card)], mat === me, 1);
     }
   };

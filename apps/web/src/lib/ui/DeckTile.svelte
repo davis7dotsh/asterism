@@ -33,7 +33,8 @@
     greatWork: string;
     /** The second line: the goal, or what is missing. */
     note: string;
-    chosen: boolean;
+    /** Left out where the tiles are not a set to choose from: a plain button then. */
+    chosen?: boolean;
     disabled?: boolean;
     onpick: () => void;
     /** The pointer or the keyboard is on the tile: a good time to fetch what a pick would show. */
@@ -43,7 +44,7 @@
 
 <button
   type="button"
-  role="radio"
+  role={chosen === undefined ? undefined : "radio"}
   aria-checked={chosen}
   class={["deck", { on: chosen }]}
   style:--tint={tintOf(greatWork)}
@@ -65,16 +66,16 @@
   .deck {
     position: relative;
     display: grid;
-    grid-template-columns: var(--tile-art, 104px) minmax(0, 1fr);
+    grid-template-columns: var(--tile-art, 86px) minmax(0, 1fr);
     align-items: center;
-    gap: var(--sp-3);
+    gap: 10px;
     height: var(--tile-h, 84px);
     min-width: 0;
-    padding: 0 var(--sp-3) 0 0;
+    padding: 0 var(--sp-2) 0 0;
     font: inherit;
     text-align: left;
     color: var(--ink);
-    background: var(--px-sink-night) 0 100% / auto 12px repeat-x, var(--px-hatch-night) var(--px-at), var(--tint);
+    background: var(--px-sink-night) 0 100% / auto 12px repeat-x, var(--px-tooth) var(--px-at), var(--tint);
     border: 1px solid transparent;
     border-image: var(--box);
     border-radius: var(--radius);

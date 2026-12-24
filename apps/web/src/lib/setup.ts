@@ -1,5 +1,7 @@
 import { Option, Schema } from "effect";
 import {
+  BOT_LEVELS,
+  type BotLevel,
   CARD_LIST,
   DEFAULT_RULES,
   GameEvent,
@@ -16,6 +18,8 @@ export const PracticeSetup = Schema.Struct({
   decks: Schema.Tuple([DeckListSchema, DeckListSchema]),
   seat: Seat,
   name: Schema.String,
+  /** How well the bot plays. Absent in games saved before there was a choice. */
+  level: Schema.optionalKey(Schema.Literals(BOT_LEVELS)),
 });
 export type PracticeSetup = typeof PracticeSetup.Type;
 
@@ -55,12 +59,24 @@ export type PracticeParams = {
   readonly vs: string;
   readonly gw: string | null;
   readonly rules: RulesConfig;
+  readonly bot?: BotLevel | undefined;
 };
+
+/** The practice bot's levels, as they are offered. */
+export const BOT_OPTIONS = BOT_LEVELS.map((value) => ({
+  value,
+  label: value.charAt(0).toUpperCase() + value.slice(1),
+}));
+export const botLabel = (level: BotLevel) =>
+  BOT_OPTIONS.find((o) => o.value === level)?.label ?? level;
+/** A level from a URL or storage; undefined when there is none or it is not one of ours. */
+export const botLevel = (raw: string | null) => BOT_LEVELS.find((l) => l === raw);
 
 export const practiceHref = (p: PracticeParams) => {
   const params = rulesToParams(p.rules);
   params.set("deck", p.deck);
   params.set("vs", p.vs);
   if (p.gw) params.set("gw", p.gw);
+  if (p.bot) params.set("bot", p.bot);
   return `/practice?${params}`;
 };

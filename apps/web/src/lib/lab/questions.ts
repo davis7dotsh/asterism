@@ -29,6 +29,8 @@ export type Option = {
 
 export type Demo =
   | "resolution"
+  | "resonance"
+  | "offering"
   | "pathLength"
   | "matSize"
   | "hex"
@@ -115,6 +117,98 @@ export const QUESTIONS: ReadonlyArray<Question> = [
     ],
     current: "jumps",
     demo: "pathLength",
+  },
+  {
+    id: "resonance",
+    title: "Should a long path pay extra?",
+    area: "Rules",
+    said: [
+      {
+        at: "Brief",
+        who: "Brief",
+        text: "In 448 bot games an invoked path held 2.1 cards on average: two short paths beat one long one, so tracing a long line, the signature move, hardly happened.",
+      },
+    ],
+    options: [
+      { id: "off", label: "No: every card resolves once", rules: { resonance: 0 } },
+      {
+        id: "four",
+        label: "The last card of 4 or more resolves twice",
+        note: "Harm never repeats.",
+        rules: { resonance: 4 },
+      },
+      {
+        id: "five",
+        label: "The last card of 5 or more resolves twice",
+        note: "Harm never repeats.",
+        rules: { resonance: 5 },
+      },
+    ],
+    current: "four",
+    demo: "resonance",
+  },
+  {
+    id: "soloInvokes",
+    title: "How often may a card act alone?",
+    area: "Rules",
+    said: [
+      {
+        at: "Brief",
+        who: "Brief",
+        text: "Play-testers got some of the strongest effects from single cards standing in corners, linked to nothing, one after another each turn. That skips the connection game.",
+      },
+    ],
+    options: [
+      {
+        id: "one",
+        label: "One path a turn may be a single card",
+        rules: { soloInvokes: 1 },
+      },
+      { id: "any", label: "As often as you like", rules: { soloInvokes: 0 } },
+    ],
+    current: "one",
+    demo: "none",
+  },
+  {
+    id: "offering",
+    title: "What are spare hand cards for?",
+    area: "Rules",
+    said: [
+      {
+        at: "Brief",
+        who: "Brief",
+        text: "Cards are cheap to draw and plays are scarce, so hands filled with cards that stopped mattering after the first few turns.",
+      },
+    ],
+    options: [
+      {
+        id: "offer",
+        label: "Offer two under your deck to play one more",
+        note: "Once a turn.",
+        rules: { offering: true },
+      },
+      { id: "keep", label: "Nothing: they wait in hand", rules: { offering: false } },
+    ],
+    current: "offer",
+    demo: "offering",
+  },
+  {
+    id: "mulligan",
+    title: "May you redraw your opening hand?",
+    area: "Rules",
+    said: [
+      {
+        at: "Brief",
+        who: "Brief",
+        text: "Decks are singleton, so an opening hand can hold no two cards that link.",
+      },
+    ],
+    options: [
+      { id: "once", label: "Once, before your first action", rules: { mulligan: true } },
+      { id: "no", label: "No: play what you drew", rules: { mulligan: false } },
+    ],
+    current: "once",
+    demo: "none",
   },
   {
     id: "matSize",
@@ -324,7 +418,7 @@ export const QUESTIONS: ReadonlyArray<Question> = [
       {
         at: "Brief",
         who: "Brief",
-        text: "In bot sims Ash and Salt (The Unmaking) wins about 62%, Lamplighters about 40%, Long Road about 36%. Play-testers found a Shroud flipping the same key card face down every turn, so each turn became repair, then break again.",
+        text: "Early play-testers found a Shroud flipping the same key card face down every turn, so each turn became repair, then break again. On the larger mat the removal deck, Ash and Salt, won 46% of its bot games, and most games between building decks lost no card at all.",
       },
     ],
     options: [
@@ -700,6 +794,16 @@ export const DECIDED: ReadonlyArray<{
   },
   { id: "skip", text: "Every prompt can be skipped.", source: "DESIGN.md" },
   {
+    id: "discard",
+    text: "Whoever discards chooses the card. A random discard was the least liked disruption for both players.",
+    source: "packages/game",
+  },
+  {
+    id: "echo",
+    text: "Lodestone repeats the card before it on the path. A repeat never copies a repeat.",
+    source: "packages/game",
+  },
+  {
     id: "firstTurn",
     text: "Seat 0 starts and does not draw on turn 1. After 30 turns each without a winner the game is drawn.",
     source: "DESIGN.md",
@@ -751,7 +855,7 @@ export const DECIDED: ReadonlyArray<{
   },
   {
     id: "decks",
-    text: "Six preset decks, one per Great Work: one huge constellation, many small ones, Moon concentration, attrition, sigils, one long path. Any deck can be rebuilt card by card in the deck builder.",
+    text: "Eight preset decks, one per Great Work: one huge constellation, many small ones, Moon concentration, attrition, sigils, one long path, one line across the mat, all four corners. Any deck can be rebuilt card by card in the deck builder.",
     source: "packages/game",
   },
 ];

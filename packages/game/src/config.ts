@@ -14,11 +14,17 @@ export const DEFAULT_RULES: RulesConfig = {
   hexPlay: false,
   turnLimit: 30,
   sigilCap: 3,
+  handLimit: 8,
   resonance: 4,
   soloInvokes: 1,
   mulligan: true,
   offering: true,
 };
+
+/** Hand cards an offering takes: the two that go under the deck and one to play. */
+export const OFFERING_HAND = 3;
+/** How many more face-up cards than you the opponent must have before you may make an offering. */
+export const OFFERING_GAP = 2;
 
 /**
  * Mat sizes offered in the Design Lab. 8×4 is the standard mat, 5×3 the first one; 8×5 is the casual

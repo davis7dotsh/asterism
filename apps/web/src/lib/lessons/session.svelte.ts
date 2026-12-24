@@ -1,25 +1,18 @@
+import { goto } from "$app/navigation";
 import { Result } from "effect";
-import {
-  type Action,
-  type GameEvent,
-  type PlayerView,
-  applyAction,
-  eventsFor,
-  viewFor,
-} from "@asterism/game";
+import { type Action, type PlayerView, applyAction, eventsFor, viewFor } from "@asterism/game";
 import type { Batch, GameSession } from "#lib/session/types.ts";
 import { settings } from "#lib/game/settings.svelte.ts";
 import { lessonsDone } from "./done.svelte.ts";
-import { LESSONS, type Play, type Verdict, boardOf, verdictOf } from "./lessons.ts";
+import { LESSONS, type Play, type Verdict, boardOf, nextMove, verdictOf } from "./lessons.ts";
 
-/** How long the table takes to show these events, at most: what it plays for each, and a breath. */
-const timeToShow = (events: ReadonlyArray<GameEvent>) => {
-  const beats = events.reduce(
-    (ms, e) => ms + (e.type === "invoked" ? 420 : e.type === "effect" ? 560 : e.type === "skipped" ? 260 : 0),
-    0,
-  );
-  return Math.min(beats, 4200) * settings.pace + 250;
-};
+/** The real game after the last lesson: two easy decks, against the bot that goes gently. */
+export const PRACTICE = "/practice?deck=orrery&vs=choir&bot=gentle";
+
+/** A breath between the last thing the table shows and what the lesson says of it. */
+const BREATH_MS = 200;
+
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /**
  * The lessons, played on the real table with the real rules and nobody across it. Moving to
@@ -41,8 +34,11 @@ export class LessonSession implements GameSession {
   /** Counts fresh boards, so the page can bring each one into view. */
   deals = $state(0);
   #play = $state.raw<Play>({ state: boardOf(LESSONS[0]!), events: [] });
-  #listeners = new Set<(b: Batch) => void>();
-  #timer: ReturnType<typeof setTimeout> | null = null;
+  #listeners = new Set<(b: Batch) => Promise<void> | void>();
+  /** Where the board already stands, ahead of what the table has shown. */
+  #due: Verdict = "playing";
+  /** Changes with every fresh board: a verdict still on its way to the last one is dropped. */
+  #round = 0;
 
   constructor(name: string, at: number) {
     this.seats = [
@@ -66,9 +62,11 @@ export class LessonSession implements GameSession {
   }
 
   act(action: Action) {
-    // There is no next turn here. Ending this one without the goal is a miss; after it, nothing.
+    // There is no next turn here. Ending this one without the goal is a miss; once the lesson
+    // has said how it went, it means what the lesson's own button does.
     if (action.type === "endTurn") {
-      if (this.verdict === "playing") this.#rule("missed");
+      if (this.verdict !== "playing") this.press();
+      else if (this.#due === "playing") this.#rule("missed");
       return Promise.resolve();
     }
     const before = this.#play;
@@ -80,65 +78,70 @@ export class LessonSession implements GameSession {
     this.error = null;
     const events = eventsFor(r.success.events, this.seat);
     this.#play = { state: r.success.state, events: [...before.events, ...events] };
-    for (const fn of this.#listeners) fn({ view: this.view, events, resync: false });
+    const shown = Promise.all(
+      [...this.#listeners].map(async (fn) => fn({ view: this.view, events, resync: false })),
+    );
     // Finished is finished: moves made after it are for fun.
-    const verdict = this.verdict === "done" ? "done" : verdictOf(this.lesson, this.#play);
-    if (verdict !== this.verdict) this.#ruleIn(verdict, timeToShow(events));
+    if (this.#due !== "done") void this.#ruleOnce(shown, verdictOf(this.lesson, this.#play));
     return Promise.resolve();
   }
 
-  #ruleIn(verdict: Verdict, ms: number) {
-    this.#stop();
-    this.#timer = setTimeout(() => this.#rule(verdict), ms);
+  async #ruleOnce(shown: Promise<unknown>, verdict: Verdict) {
+    const round = this.#round;
+    this.#due = verdict;
+    await shown;
+    await pause(BREATH_MS * settings.pace);
+    if (round === this.#round && verdict === this.#due) this.#rule(verdict);
   }
 
   #rule(verdict: Verdict) {
-    this.#stop();
+    this.#due = verdict;
     this.verdict = verdict;
     if (verdict === "missed") this.helped = true;
     if (verdict === "done") lessonsDone.mark(this.lesson.id);
   }
 
-  #stop() {
-    if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = null;
-  }
-
   #deal() {
-    this.#stop();
+    this.#round++;
+    this.#due = "playing";
     this.#play = { state: boardOf(this.lesson), events: [] };
     this.verdict = "playing";
     this.deals++;
     this.error = null;
     for (const fn of this.#listeners)
-      fn({ view: this.view, events: [], resync: true, history: [] });
+      void fn({ view: this.view, events: [], resync: true, history: [] });
   }
 
-  retry() {
-    this.#deal();
-  }
-
-  go(at: number) {
-    this.at = at;
+  /** The one way on from here: again after a miss, else the next lesson, and after the last a real game. */
+  press() {
+    if (this.verdict === "missed") return this.#deal();
+    if (this.last) return void goto(PRACTICE);
+    this.at++;
     this.helped = false;
     this.#deal();
   }
 
-  /** The table's own Rematch, after the lesson that wins the game. */
-  rematch() {
-    this.#deal();
+  /** The next move of the lesson, for the table's own Hint. */
+  hint() {
+    return Promise.resolve(nextMove(this.lesson, this.#play));
   }
 
-  subscribe(fn: (b: Batch) => void) {
+  /** The table's own Rematch, once the last lesson is won: now for a real one. */
+  readonly rematchLabel = "Practice";
+  rematch() {
+    void goto(PRACTICE);
+  }
+
+  subscribe(fn: (b: Batch) => Promise<void> | void) {
     this.#listeners.add(fn);
-    fn({ view: this.view, events: [], resync: true, history: [] });
+    void fn({ view: this.view, events: [], resync: true, history: [] });
     return () => {
       this.#listeners.delete(fn);
     };
   }
 
   dispose() {
-    this.#stop();
+    this.#round++;
     this.#listeners.clear();
   }
 }

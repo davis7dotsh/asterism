@@ -68,3 +68,17 @@ export const resolutionRow = (rules: Partial<RulesConfig> = {}) =>
     ],
     rules,
   );
+
+/** A row of four that connects end to end, ending on Wick: power 3, long enough to resonate. */
+export const resonantRow = (rules: Partial<RulesConfig> = {}) =>
+  demoBoard(
+    4,
+    1,
+    [
+      { def: "dawnbell.root", x: 0, y: 0 },
+      { def: "saltline.root", x: 1, y: 0 },
+      { def: "chalk-sigil.ember", x: 2, y: 0 },
+      { def: "wick.ember", x: 3, y: 0 },
+    ],
+    rules,
+  );

@@ -27,7 +27,10 @@ const n = (v: number) => String(Math.round(v * 10) / 10);
 
 /** A seed from any string, so a drawing belongs to the thing it is drawn for. */
 export const seedOf = (key: string) =>
-  [...key].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619), 2166136261) >>> 0;
+  Array.from(key, (ch) => ch.charCodeAt(0)).reduce(
+    (h, c) => Math.imul(h ^ c, 16777619),
+    2166136261,
+  ) >>> 0;
 
 /**
  * A line between two points drawn by hand: the firm stroke, and a lighter one going back

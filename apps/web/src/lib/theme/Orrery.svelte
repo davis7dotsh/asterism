@@ -127,11 +127,12 @@
   const TRACKS = [184, 212].map((rad) => drawnRing(rad, 0.95, 0.5));
 
   /* The window's edge is worked dark all round, so the picture sinks behind the brass; a few pale strokes up on the left are the glass. */
-  const sunk = Array.from({ length: 420 }, () => {
+  const sunk = Array.from({ length: 620 }, () => {
     const a = r() * 6.283;
-    const deep = 5 + r() ** 1.8 * 34;
-    const [x1, y1] = polar(a, LENS + 1);
-    const [x2, y2] = polar(a + 0.05 + r() * 0.1, LENS - deep);
+    const rad = LENS + 1 - r() ** 1.9 * 22;
+    const long = 0.05 + r() * 0.12;
+    const [x1, y1] = polar(a, rad);
+    const [x2, y2] = polar(a + long, rad - 1.5 - r() * 3);
     return stroke(r, x1, y1, x2, y2, 0.6, 999);
   }).join("");
   const glass = Array.from({ length: 34 }, () => {
@@ -159,7 +160,7 @@
 
 <!-- Fills its parent's width, square. `--lens` is the share of that width the window takes. -->
 <div class="orrery" style:--lens="{(LENS / REACH) * 100}%">
-  <svg viewBox={box} fill="none" stroke="#d8b66a" stroke-linecap="round" aria-hidden="true">
+  <svg class="track" viewBox={box} fill="none" stroke="#d8b66a" stroke-linecap="round" aria-hidden="true">
     {#each TRACKS as line (line.d)}
       {@render drawn(line)}
     {/each}
@@ -172,7 +173,7 @@
       stroke-linecap="round"
       aria-hidden="true"
       style:animation-duration="{o.s}s"
-      style:animation-delay="{-[4, 33, 61, 12][i]!}s"
+      style:animation-delay="{-[62, 33, 30, 80][i]!}s"
     >
       <g transform="translate(0 {-o.rad})">
         <path d={o.glow} stroke={o.pale} stroke-width="1.1" opacity="0.5" />
@@ -199,7 +200,7 @@
   </svg>
   <div class="lens">{@render lens?.()}</div>
   <svg viewBox={box} fill="none" stroke="#d8b66a" stroke-linecap="round" aria-hidden="true">
-    <path d={sunk} stroke="#0a0616" stroke-width="3.4" opacity="0.6" />
+    <path d={sunk} stroke="#0a0616" stroke-width="1.7" opacity="0.6" />
     <path d={glass} stroke="#fff6dc" stroke-width="1.3" opacity="0.3" />
     {#each rims as line (line.d)}
       {@render drawn(line)}

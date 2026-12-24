@@ -1,5 +1,6 @@
 import { Result } from "effect";
 import { getCard } from "./cards.ts";
+import { OFFERING_GAP, OFFERING_HAND } from "./config.ts";
 import { validateDeck } from "./decks.ts";
 import {
   type Board,
@@ -187,6 +188,13 @@ const drawCards = ({ d, ev }: Ctx, seat: Seat, n: number) => {
     drawn++;
   }
   return drawn;
+};
+
+/** Draw for an effect: it stops at a full hand. The draw that opens a turn never does. */
+const drawByEffect = (ctx: Ctx, seat: Seat, n: number) => {
+  const { handLimit } = ctx.d.config;
+  const room = handLimit > 0 ? Math.max(0, handLimit - ctx.d.players[seat].hand.length) : n;
+  return drawCards(ctx, seat, Math.min(n, room));
 };
 
 const startTurn = (ctx: Ctx, seat: Seat, draw: boolean) => {
@@ -430,7 +438,7 @@ const mourn = (ctx: Ctx, owner: Seat, card: CardId) => {
   for (const effect of getCard(def).lost ?? []) {
     if (effect.op !== "draw" || typeof effect.n !== "number") continue;
     const at = ev.length;
-    const n = drawCards(ctx, owner, effect.n);
+    const n = drawByEffect(ctx, owner, effect.n);
     ev.splice(at, 0, {
       type: "effect",
       seat: owner,
@@ -558,10 +566,14 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
   const source = findSlot(d, frame.source);
   if (!source || source.slot.face !== "up") return emitSkip(ctx, seat, frame, "gone");
   if (!conditionHolds(d, seat, frame, effect)) return emitSkip(ctx, seat, frame, "condition");
+  const { handLimit } = d.config;
+  const full = handLimit > 0 && d.players[seat].hand.length >= handLimit;
+  if (full && (effect.op === "draw" || effect.op === "search" || effect.op === "recover"))
+    return emitSkip(ctx, seat, frame, "handFull");
   const base = { seat, source: frame.source, op: effect.op, kind: effect.kind };
   switch (effect.op) {
     case "draw": {
-      const n = drawCards(ctx, seat, amountOf(d, frame, effect.n, seat));
+      const n = drawByEffect(ctx, seat, amountOf(d, frame, effect.n, seat));
       return emitEffect(ctx, seat, frame, [], n, at);
     }
     case "extraPlay": {
@@ -607,7 +619,7 @@ const resolveFrame = (ctx: Ctx, seat: Seat, frame: Frame) => {
     case "search": {
       const options = choices(d, d.players[seat].deck, effect.tag);
       if (options.length === 0 && effect.orDraw)
-        return emitEffect(ctx, seat, frame, [], drawCards(ctx, seat, 1), at);
+        return emitEffect(ctx, seat, frame, [], drawByEffect(ctx, seat, 1), at);
       if (options.length === 0) return emitSkip(ctx, seat, frame, "noTarget");
       return prompt(ctx, frame, { type: "chooseDeckCard", ...base, options });
     }
@@ -964,8 +976,11 @@ const invoke = (ctx: Ctx, seat: Seat, path: ReadonlyArray<CardId>) => {
 const offer = (ctx: Ctx, seat: Seat, cards: readonly [CardId, CardId]) => {
   const { d, ev } = ctx;
   const p = d.players[seat];
-  if (!canOffer(d.config, p))
-    return fail("NoOffering", "An offering takes two cards and one to play, once a turn");
+  if (!canOffer(d, seat))
+    return fail(
+      "NoOffering",
+      `You may offer while the opponent has ${OFFERING_GAP}+ more face-up cards`,
+    );
   if (cards[0] === cards[1] || !cards.every((c) => p.hand.includes(c)))
     return fail("NotInHand", "Offer two different cards from your hand");
   const [under, rng] = shuffle(cards, d.rng);
@@ -979,11 +994,18 @@ const offer = (ctx: Ctx, seat: Seat, cards: readonly [CardId, CardId]) => {
   return null;
 };
 
-/** Whether a player may make their offering: once a turn, with a card left over to play. */
-export const canOffer = (
-  config: RulesConfig,
-  p: { readonly offered: boolean; readonly hand: ReadonlyArray<unknown> },
-) => config.offering && !p.offered && p.hand.length >= Number(process.env.OH ?? 3);
+/**
+ * Whether `seat` may make their offering: once a turn, with a card left over to play, and only
+ * while the opponent has clearly more face-up cards. It is how a player who has fallen behind, or
+ * had cards turned down, gets back into the game; open to the leader, it only ends games sooner.
+ */
+export const canOffer = (state: GameState | Draft, seat: Seat) => {
+  const p = state.players[seat];
+  if (!state.config.offering || p.offered || p.hand.length < OFFERING_HAND) return false;
+  const lit = (mat: Seat) =>
+    state.mats[mat].filter((s) => s?.owner === mat && s.face === "up").length;
+  return lit(other(seat)) - lit(seat) >= OFFERING_GAP;
+};
 
 /** Shuffle the opening hand back into the deck and draw as many cards. */
 const mulligan = (ctx: Ctx, seat: Seat) => {
@@ -1151,7 +1173,7 @@ export const legalActions = (state: GameState, seat: Seat): ReadonlyArray<Action
       for (const path of pathsFrom(adj, start, reach))
         if (path.length > 1 || solo) out.push({ type: "invoke", path });
   }
-  if (canOffer(config, player))
+  if (canOffer(state, seat))
     player.hand.forEach((a, i) => {
       for (const b of player.hand.slice(i + 1)) out.push({ type: "offer", cards: [a, b] });
     });

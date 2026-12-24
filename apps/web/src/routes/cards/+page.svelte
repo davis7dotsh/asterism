@@ -6,7 +6,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import CardFace from "@asterism/card-art/CardFace.svelte";
   import { SUIT_NAMES } from "@asterism/card-art";
   import { CARDS, CARD_LIST, type CardDef, Suit } from "@asterism/game";
   import RulesBrief from "#lib/components/RulesBrief.svelte";
@@ -16,6 +15,7 @@
   import { loadSetup } from "#lib/prefs.ts";
   import { terms } from "#lib/terms.svelte.ts";
   import { need } from "#lib/theme/pencil.ts";
+  import LazyFace from "#lib/ui/LazyFace.svelte";
   import Nav from "#lib/ui/Nav.svelte";
   import Seg from "#lib/ui/Seg.svelte";
   import Focus from "./Focus.svelte";
@@ -75,7 +75,7 @@
 <Nav />
 <main>
   <header>
-    <h1 class="ui-h1">Library</h1>
+    <h1 class="ui-h1">{section === "rules" ? "How to play" : "Library"}</h1>
     <Seg
       label="Section"
       options={[
@@ -118,7 +118,7 @@
           <div class={["grid", { wide: g.type === "greatWork" }]}>
           {#each g.cards as c (c.id)}
             <button type="button" class={["card", c.suit]} aria-label="{c.name}{c.suit ? `, ${c.suit}` : ''}" onclick={() => open(c.id)}>
-              <CardFace card={c} size="medium" {look} width={c.type === "greatWork" ? 220 : 172} />
+              <LazyFace card={c} {look} width={c.type === "greatWork" ? 220 : 172} />
             </button>
           {/each}
           </div>
@@ -129,6 +129,7 @@
     </section>
   {:else if section === "rules"}
     <section class="rules" aria-label="Rules">
+      <a class="ui-btn ui-primary learn" href="/learn">Learn by playing</a>
       <RulesBrief {rules} diagrams />
     </section>
   {:else}
@@ -151,6 +152,8 @@
 
 <style>
   main {
+    /* Card glows and the glossary's shade reach past a phone's screen; clip makes no scroller, so the filters still stick. */
+    overflow-x: clip;
     max-width: var(--page);
     margin: 0 auto;
     padding: var(--sp-5) var(--gutter) 96px;
@@ -227,7 +230,6 @@
   }
   .wide {
     grid-template-columns: repeat(auto-fill, 220px);
-    justify-content: start;
   }
   .card {
     position: relative;
@@ -294,8 +296,8 @@
     font-size: var(--fs-lead);
     color: var(--ink-soft);
   }
-  .rules {
-    padding-top: var(--sp-4);
+  .learn {
+    margin-bottom: var(--sp-6);
   }
   .glossary {
     position: relative;
@@ -355,6 +357,10 @@
       flex-direction: column;
       align-items: flex-start;
       gap: var(--sp-4);
+    }
+    /* It would take a quarter of a phone's screen. */
+    .filters {
+      position: relative;
     }
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));

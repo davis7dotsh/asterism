@@ -15,7 +15,7 @@ const cards = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
 const did = (op: string, n: number) => {
   switch (op as EffectOp) {
     case "draw":
-      return n === 0 ? "nothing left to draw" : `draw ${cards(n)}`;
+      return n === 0 ? "no card to draw" : `draw ${cards(n)}`;
     case "search":
       return "search the deck";
     case "extraPlay":
@@ -130,6 +130,8 @@ const skipped = (e: Extract<GameEvent, { type: "skipped" }>, src: string, ids: s
       return `  ${src}: ${nothing(e.op)}`;
     case "declined":
       return `  ${ids} skips the ${noun(e.op)} from ${src}`;
+    case "handFull":
+      return `  ${src}: full hand, no ${noun(e.op)}`;
     case "gone":
       return `  ${src} left play before its ${noun(e.op)} resolved`;
     case "warded":

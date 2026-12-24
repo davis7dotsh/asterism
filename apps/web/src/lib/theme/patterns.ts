@@ -204,12 +204,12 @@ export const CLOTHS = [
     name: "Indigo planisphere",
     ground: `${shading(
       [
-        { color: "#262c80", pressure: 0.42, angle: -32, length: 80, firm: 0.1 },
+        { color: "#262c80", pressure: 0.3, angle: -32, length: 80, firm: 0.1 },
         { color: "#4a52c4", pressure: 0.06, angle: -20, length: 70, firm: 0.15 },
         { color: PENCIL.night, pressure: 0.14, angle: -50, length: 70, firm: 0.15 },
       ],
       { size: 200, seed: 21, tooth: 0.3 },
-    )}, #191d55`,
+    )}, #11143f`,
     pattern: starField("#aab0ff", 460, 11),
     weave: `${twill("#a4aaff")}, ${hatch("#8e95ff", { pressure: 0.03, angle: 52, seed: 22, size: 120, firm: 0.2 })}`,
     edge: PAL.gold,
@@ -218,12 +218,12 @@ export const CLOTHS = [
     name: "Oxblood rose",
     ground: `${shading(
       [
-        { color: "#6d1b2e", pressure: 0.42, angle: -32, length: 80, firm: 0.1 },
+        { color: "#6a1a2d", pressure: 0.3, angle: -32, length: 80, firm: 0.1 },
         { color: "#a83a4e", pressure: 0.05, angle: -20, length: 70, firm: 0.15 },
         { color: PENCIL.night, pressure: 0.14, angle: -50, length: 70, firm: 0.15 },
       ],
       { size: 200, seed: 23, tooth: 0.3 },
-    )}, #410f1d`,
+    )}, #300a15`,
     pattern: starField("#ffa9a0", 460, 29),
     weave: `${twill("#ffb0a4")}, ${hatch("#ff9f8a", { pressure: 0.03, angle: 52, seed: 24, size: 120, firm: 0.2 })}`,
     edge: PAL.gold,

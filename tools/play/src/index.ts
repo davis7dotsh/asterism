@@ -7,6 +7,7 @@
 import {
   type Action,
   Action as ActionSchema,
+  BOT_LEVELS,
   type Bot,
   type Cell,
   type PlayerView,
@@ -16,7 +17,7 @@ import {
   CARD_LIST,
   DeckList,
   describeEvent,
-  heuristicBot,
+  botFor,
   legalActions,
   locate,
   randomBot,
@@ -92,12 +93,20 @@ Act
   invoke <cell> <cell> ...               invoke a path on your mat, start first (e.g. invoke a1 b1 c1)
   pick <cell|id:ID> [--enemy]            answer a prompt; a cell means your mat first, then the
                                          opponent's (--enemy: the opponent's only)
-  skip | end | concede
+                                         when you must discard: hand position, name or id:<id>
+  skip [--rest]                          decline this choice; --rest declines every later one of
+                                         the same path (effects without a choice still happen)
+  offer <card> <card>                    put two hand cards under your deck to play one more, once a
+                                         turn, while the opponent has 2+ more face-up cards than you
+  mulligan                               redraw your opening hand, once, before anything else
+  end | concede
   emote <${EMOTES.join("|")}>
 
 Bots and testing
-  bot [--once] [--bot heuristic|random] [--delay MS]   let a bot play this seat (until game over)
-  soak [--games 50] [--parallel 4] [--server2 URL] [--bot heuristic|random] [--rules k=v]
+  bot [--once] [--bot gentle|steady|sharp|random] [--delay MS]
+                                         let a bot play this seat until the game is over (default
+                                         sharp); --once plays one whole turn, prompts included
+  soak [--games 50] [--parallel 4] [--server2 URL] [--bot LEVEL] [--rules k=v]
                                          bot-vs-bot games through the server; checks every seat's
                                          synced view against a fresh snapshot (divergence)
   screenshot <out.png> [--web URL] [--width 1600] [--height 1000]
@@ -112,8 +121,16 @@ Global flags
   --session, -s NAME   session name (default "default", or ASTERISM_SESSION)
   --server URL         server WebSocket URL (default: ASTERISM_SERVER, the session's server,
                        the running 'vp run stack' port, else ws://localhost:4510/rpc)
-  --local              no server: rooms live in-process in .asterism/local-store.json
+  --local              no server: rooms live in-process in local-store.json in the store folder
   --json               machine-readable output where supported
+
+Environment
+  ASTERISM_HOME        folder for saved sessions and --local rooms (default: .asterism at the root
+                       of the repo, whatever folder you run from). Players who share a checkout but
+                       not a game should each set their own.
+  ASTERISM_SESSION     default for --session
+  ASTERISM_SERVER      default for --server
+  ASTERISM_WEB         web origin for screenshot
 
 Cells are column letter + row number, like the game log: a1 is the top-left cell.
 A bare reference like b2 is always a cell. Card ids look like 1a or 2k (seat digit first);
@@ -132,7 +149,17 @@ Example (two seats from one shell):
 // Args
 // ---------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(["json", "local", "once", "no", "reversed", "help", "enemy", "all"]);
+const BOOL_FLAGS = new Set([
+  "json",
+  "local",
+  "once",
+  "no",
+  "reversed",
+  "help",
+  "enemy",
+  "all",
+  "rest",
+]);
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
 const positional: string[] = [];
@@ -471,6 +498,14 @@ if (cmd === "join") {
   process.exit(0);
 }
 
+/** `--bot`: a level, or random. Sharp unless told otherwise. */
+const chosenBot = (): Bot => {
+  const name = flag("bot") ?? "sharp";
+  if (name === "random") return randomBot;
+  const level = BOT_LEVELS.find((l) => l === name);
+  return level ? botFor(level) : die(`No bot "${name}": use ${BOT_LEVELS.join(", ")} or random.`);
+};
+
 if (cmd === "soak") {
   const url = serverUrl(loadSession());
   if (url === "local") die("soak runs through a real server, not --local.");
@@ -479,7 +514,7 @@ if (cmd === "soak") {
     servers: [url, flag("server2") ?? url],
     games: Number(flag("games") ?? 50),
     parallel: Number(flag("parallel") ?? 4),
-    bot: flag("bot") === "random" ? randomBot : heuristicBot,
+    bot: chosenBot(),
     ...(rules ? { rules: parseRules(rules) } : {}),
     log: out,
   });
@@ -683,7 +718,11 @@ switch (cmd) {
     const view = snap.view ?? die("No game in progress.");
     const prompt = view.prompt ?? die("No prompt is waiting on you.");
     const ref = rest.join(" ") || die("Usage: pick <cell|id:ID|name>");
-    if (prompt.type === "chooseCell") {
+    if (prompt.type === "chooseHandCard") {
+      const card = resolveCard(view, ref, "hand");
+      if (!prompt.options.includes(card)) die(`Not an option: ${ref}`);
+      await act(backend, session, { type: "pickCard", card }, snap.version);
+    } else if (prompt.type === "chooseCell") {
       const cell = parseCell(ref) ?? die("This prompt wants a cell, like c2.");
       await act(backend, session, { type: "pickCell", cell }, snap.version);
     } else {
@@ -718,8 +757,22 @@ switch (cmd) {
     break;
   }
   case "skip":
-    await act(backend, session, { type: "skip" });
+    await act(backend, session, { type: has("rest") ? "skipRest" : "skip" });
     break;
+  case "mulligan":
+    await act(backend, session, { type: "mulligan" });
+    break;
+  case "offer": {
+    const snap = await snapshotOf(backend, session);
+    const view = snap.view ?? die("No game in progress.");
+    const [a, b] = [0, 1].map((i) => rest[i] ?? die("Usage: offer <card> <card>")) as [
+      string,
+      string,
+    ];
+    const cards = [resolveCard(view, a, "hand"), resolveCard(view, b, "hand")] as const;
+    await act(backend, session, { type: "offer", cards }, snap.version);
+    break;
+  }
   case "end":
     await act(backend, session, { type: "endTurn" });
     break;
@@ -751,7 +804,9 @@ switch (cmd) {
     break;
   }
   case "bot": {
-    const bot: Bot = flag("bot") === "random" ? randomBot : heuristicBot;
+    const bot = chosenBot();
+    const once = has("once");
+    let turn: number | null = null;
     const delay = Number(flag("delay") ?? 0);
     let moves = 0;
     while (true) {
@@ -770,6 +825,8 @@ switch (cmd) {
         out(statusLine(s.role, s.lobby, view));
         break;
       }
+      if (once && turn !== null && view.turn !== turn) break;
+      turn = view.turn;
       const action = bot(view, legalFor(view), moves * 7919 + s.version);
       const r = await backend.act({
         code: session.code,
@@ -782,7 +839,8 @@ switch (cmd) {
         die(`ERROR ${errText(r.failure)} on ${JSON.stringify(action)}`, 2);
       } else out(`v${r.success.version} ${describeAction(view, action)}`);
       moves++;
-      if (has("once")) break;
+      // One turn: stop when it ends, or once an answer given during the opponent's turn is in.
+      if (once && (action.type === "endTurn" || view.active !== view.seat)) break;
       if (delay > 0) await Bun.sleep(delay);
     }
     break;

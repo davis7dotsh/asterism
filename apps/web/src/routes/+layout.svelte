@@ -7,6 +7,9 @@
   import type { LayoutProps } from "./$types";
 
   let { children }: LayoutProps = $props();
+
+  // app.html paints the page's ground and a star before any of this has loaded; the real sheet is up now.
+  $effect(() => document.getElementById("boot")?.remove());
 </script>
 
 <!-- The keyboard focus rings are drawn the first time a key is pressed or focus is shown, before that frame is painted, and given only to what has the focus. -->

@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { type CardId, type EffectKind, type Seat, sightlines } from "@asterism/game";
+  import { type CardId, type EffectKind, type Seat } from "@asterism/game";
   import type { Cue } from "#lib/game/cues.ts";
   import { KIND_COLOR } from "#lib/game/geo.ts";
   import { type Place, cardEl, placeOf, placeOfAnchor, placeOfCard } from "#lib/game/places.ts";
@@ -35,22 +35,23 @@
   } as const;
   type Color = keyof typeof COLORS;
   type Shape = "fleck" | "slash" | "star";
-  const TAKES = 4;
+  const TAU = Math.PI * 2;
+  const TAKES = 5;
   /** Drawn at this many times the size it is mostly shown at, for sharp screens. */
-  const SIZE: Record<Shape, readonly [number, number]> = { fleck: [56, 16], slash: [320, 30], star: [56, 56] };
+  const SIZE: Record<Shape, readonly [number, number]> = { fleck: [96, 20], slash: [320, 34], star: [96, 96] };
 
-  const strokeInto = (g: CanvasRenderingContext2D, r: () => number, w: number, h: number, thick: number) => {
-    // Thick in the middle, given out at the ends: how a quick stroke lies on paper.
-    const bow = (r() - 0.5) * h * 0.3;
-    const at = (t: number) => h / 2 + bow * Math.sin(Math.PI * t) + (r() - 0.5) * 0.9;
-    const n = Math.max(8, Math.round(w / 12));
-    const pts = Array.from({ length: n + 1 }, (_, i) => {
+  /** One pull of the pencil from (0, 0) along x: pressed on, given out at the end. */
+  const pull = (g: CanvasRenderingContext2D, r: () => number, len: number, thick: number) => {
+    const bow = (r() - 0.5) * thick * 0.5;
+    const n = Math.max(8, Math.round(len / 9));
+    const at = Array.from({ length: n + 1 }, (_, i) => {
       const t = i / n;
-      return { x: 3 + (w - 6) * t, y: at(t), k: (thick / 2) * Math.sin(Math.PI * (0.06 + 0.88 * t ** 0.8)) ** 0.7 };
+      const k = (thick / 2) * Math.min(1, t / 0.12) ** 0.6 * (1 - t ** 3) ** 0.8;
+      return { x: len * t, y: bow * Math.sin(Math.PI * t) + (r() - 0.5) * 0.7, k };
     });
     g.beginPath();
-    pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y - p.k) : g.moveTo(p.x, p.y - p.k)));
-    for (const p of pts.toReversed()) g.lineTo(p.x, p.y + p.k);
+    at.forEach((p, i) => (i ? g.lineTo(p.x, p.y - p.k) : g.moveTo(p.x, p.y - p.k)));
+    for (const p of at.toReversed()) g.lineTo(p.x, p.y + p.k);
     g.closePath();
     g.fill();
   };
@@ -64,31 +65,42 @@
     if (!g) return c;
     const r = rng(take * 131 + shape.length * 17 + color.length);
     const t = tones(COLORS[color]);
-    const pass = (style: string, alpha: number, k: number) => {
+    const lay = (style: string, alpha: number, x: number, y: number, len: number, thick: number, turn = 0) => {
+      g.save();
+      g.translate(x, y);
+      g.rotate(turn);
       g.fillStyle = style;
       g.globalAlpha = alpha;
-      if (shape === "star") {
-        g.beginPath();
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const rad = (i % 2 ? 0.17 : i % 4 ? 0.72 : 1) * (w / 2 - 2) * k * (0.94 + r() * 0.1);
-          g.lineTo(w / 2 + Math.cos(a) * rad, h / 2 + Math.sin(a) * rad);
-        }
-        g.closePath();
-        g.fill();
-      } else strokeInto(g, r, w, h, h * 0.8 * k);
+      pull(g, r, len, thick);
+      g.restore();
     };
-    // Three passes, as every line of the table is drawn, over a dark one so it reads on any card.
-    pass("#07050d", 0.5, 1);
-    pass(t.deep, 0.95, 0.8);
-    pass(t.mid, 1, 0.64);
-    pass(t.pale, 0.85, 0.26);
+    if (shape === "star") {
+      // Four long strokes out from the middle and four short, each gone over in a paler pencil.
+      for (const [style, alpha, k] of [["#07050d", 0.35, 1.5], [t.mid, 1, 1], [t.pale, 1, 0.5]] as const)
+        for (let i = 0; i < 8; i++) {
+          const long = i % 2 === 0;
+          const reach = (long ? 0.98 : 0.46) * (0.9 + r() * 0.1) * (w / 2 - 2);
+          lay(style, alpha, w / 2, h / 2, reach * (k < 1 ? 0.8 : 1), (long ? 8 : 6.5) * k, (i / 8) * TAU + (r() - 0.5) * 0.06);
+        }
+    } else {
+      // A few pulls side by side, none quite the length of the next: a mark made by a hand in a hurry.
+      const n = shape === "slash" ? 6 : 4;
+      const gap = (h * 0.62) / n;
+      lay("#07050d", 0.34, w * 0.03, h / 2, w * 0.92, h * 0.86);
+      for (const [style, alpha, k] of [[t.deep, 0.95, 1.7], [t.mid, 1, 1.25], [t.pale, 0.9, 0.62]] as const)
+        for (let i = 0; i < n; i++) {
+          const y = h / 2 + (i - (n - 1) / 2) * gap + (r() - 0.5) * gap * 0.5;
+          const mid = 1 - Math.abs(i - (n - 1) / 2) / n;
+          const x = w * (0.02 + (1 - mid) * 0.3 * r());
+          lay(style, alpha * (0.75 + 0.25 * r()), x, y, w * (0.62 + 0.34 * mid * (0.7 + 0.3 * r())) - x * 0.4, gap * k);
+        }
+    }
     // The tooth of the paper: the pencil skips its valleys.
     g.globalCompositeOperation = "destination-out";
-    const holes = (w * h) / (shape === "slash" ? 34 : 26);
+    const holes = (w * h) / 22;
     for (let i = 0; i < holes; i++) {
-      g.globalAlpha = 0.25 + r() * 0.5;
-      g.fillRect(r() * w, r() * h, 1 + r() * 2.4, 1 + r());
+      g.globalAlpha = 0.2 + r() * 0.45;
+      g.fillRect(r() * w, r() * h, 1 + r() * 2.6, 0.8 + r() * 0.8);
     }
     return c;
   };
@@ -101,6 +113,22 @@
     drawn.set(key, c);
     return c;
   };
+  // Drawn ahead, one each time the page has nothing to do: the first big invoke should not wait for them.
+  $effect(() => {
+    const USED: Partial<Record<Shape, ReadonlyArray<Color>>> = { slash: ["harm", "plain"], star: ["plain", "gold", "guard", "ghost", "path"] };
+    const wanted = (["fleck", "star", "slash"] as const).flatMap((shape) =>
+      (Object.keys(COLORS) as Color[])
+        .filter((c) => USED[shape]?.includes(c) ?? true)
+        .flatMap((c) => Array.from({ length: TAKES }, (_, i) => () => mark(shape, c, i))),
+    );
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      wanted.pop()?.();
+      if (wanted.length) timer = setTimeout(next, 24);
+    };
+    timer = setTimeout(next, 600);
+    return () => clearTimeout(timer);
+  });
 
   // -------------------------------------------------------------------------
   // The pool
@@ -170,10 +198,11 @@
     x: 0, y: 0, vx: 0, vy: 0, drag: 0, fall: 0, cx: 0, cy: 0, tx: 0, ty: 0, r0: 0, r1: 0, a0: 0, a1: 0, free: 1,
     ease: line, len: 10, end: 5, thick: 3, along: true, turn: 0, spin: 0, alpha: 1, rise: 0.08, fade: 0.4, pull: 0, hold: null,
   }));
+  /** Lengths below are of the solid of a stroke; its ends run out past that. */
+  const STROKE: Record<Shape, number> = { fleck: 1.35, slash: 1.1, star: 1.15 };
   let next = 0;
   const rand = Math.random;
   const wide = (n: number) => (rand() * 2 - 1) * n;
-  const TAU = Math.PI * 2;
 
   const add = (p: Throw) => {
     // The oldest gives way when the pool is full.
@@ -286,12 +315,12 @@
         const [ax, ay] = [spot.x - x, spot.y - y];
         if (ax || ay) turn += Math.atan2(ay, ax);
       }
-      const len = p.len + (p.end - p.len) * t;
+      const len = (p.len + (p.end - p.len) * t) * STROKE[p.shape];
       const alpha = p.alpha * Math.min(1, t / p.rise) * Math.min(1, (1 - t) / p.fade);
       if (alpha < 0.01) continue;
       const img = mark(p.shape, p.color, p.take);
       const pulled = p.pull ? outCubic(Math.min(1, t / p.pull)) : 1;
-      const high = p.shape === "star" ? len : p.thick * 1.6;
+      const high = p.shape === "star" ? len : p.thick * 1.4;
       const [cos, sin] = [Math.cos(turn) * dpr, Math.sin(turn) * dpr];
       const [px, py] = [(x + dx) * dpr, (y + dy) * dpr];
       g.setTransform(cos, sin, -sin, cos, px, py);
@@ -336,41 +365,48 @@
     const n = 18;
     for (let i = 0; i < n; i++) {
       const p = rim(at, (i + 0.5) / n, 3);
-      add({ x: p.x, y: p.y, along: false, turn: p.turn, len: (2 * (at.w + at.h)) / n, end: (2 * (at.w + at.h)) / n, thick: 4.5, color, life: 460, rise: 0.2, fade: 0.6, delay, hold });
+      add({ x: p.x, y: p.y, along: false, turn: p.turn, len: (2 * (at.w + at.h)) / n, end: (2 * (at.w + at.h)) / n, thick: 7, color, life: 520, rise: 0.2, fade: 0.6, delay, hold });
     }
   };
 
   const gain = (at: Place, to: Place | null, k: number, ms: number, delay: number, hold: Hold | null) => {
     const s = unit(at);
-    const n = Math.round(12 + 3 * k);
+    const n = Math.round(13 + 3 * k);
+    // They leave by the side their way lies on, so the card is not written over.
+    const side = to ? Math.sign(to.x - at.x) || 1 : 0;
     for (let i = 0; i < n; i++) {
-      const x = at.x + wide(at.w * 0.46);
-      const y = at.y + at.h * (0.05 + rand() * 0.42);
-      const up = at.h * (0.55 + rand() * 0.5);
-      // Rises first, then bends away to where the card, or the play, will be.
-      const end = to ? { x: to.x + wide(to.w * 0.3), y: to.y + wide(to.h * 0.12) } : { x: x + wide(26 * s), y: y - up * 1.5 };
+      const u = rand();
+      const x = at.x + (side ? side * at.w * (0.62 - u * 0.95) : wide(at.w * 0.55));
+      const y = at.y - at.h * (0.5 - 0.2 * rand());
+      const up = (56 + rand() * 60) * s;
+      const end = to ? { x: to.x + wide(to.w * 0.3), y: to.y + wide(to.h * 0.12) } : { x: x + wide(30 * s), y: y - up * 1.3 };
+      const bright = i % 4 === 0;
       add({
-        way: "curve", x, y, cx: x + wide(20 * s), cy: Math.min(y, end.y) - up, tx: end.x, ty: end.y,
-        ease: (t) => 0.5 * t + 0.5 * t ** 3, color: "gain", len: (15 + rand() * 7) * s, end: 6 * s, thick: (4 + rand() * 1.8) * s,
-        life: ms * (1.35 + rand() * 0.4), delay: delay + rand() * ms * 0.3, rise: 0.12, fade: 0.22, hold: to ? null : hold,
+        way: "curve", x, y, cx: to ? x + side * (70 + rand() * 90) * s : x + wide(24 * s), cy: Math.min(y, end.y) - up * (to ? 2 : 1), tx: end.x, ty: end.y,
+        ease: (t) => 0.62 * t + 0.38 * t ** 4, color: bright ? "plain" : "gain", shape: bright ? "star" : "fleck",
+        len: (bright ? 26 : 24 + rand() * 9) * s, end: (bright ? 12 : 13) * s, thick: (6.4 + rand() * 2) * s,
+        life: ms * (1.35 + rand() * 0.4), delay: delay + u * ms * 0.3, rise: 0.1, fade: 0.18, hold: to ? null : hold,
       });
     }
+    flare(at, "gain", 10, 22, 300, delay, hold, 6);
   };
 
   const shape = (at: Place, k: number, ms: number, delay: number, hold: Hold | null) => {
     const s = unit(at);
-    const n = Math.round(10 + 2 * k);
+    const n = Math.round(9 + k);
     const way = rand() < 0.5 ? -1 : 1;
     const begin = rand() * TAU;
-    for (let i = 0; i < n; i++) {
-      const a0 = begin + (i / n) * TAU;
-      const rad = at.w * (0.66 + (i % 2) * 0.17);
-      add({
-        way: "wheel", cx: at.x, cy: at.y, r0: rad * 1.12, r1: rad, a0, a1: a0 + way * TAU * (0.5 + 0.06 * (i % 3)), free: 0.66, vx: 46 * s,
-        ease: inOut, color: i % 3 ? "shape" : "gold", len: (20 + (i % 2) * 8) * s, end: 9 * s, thick: 4.6 * s,
-        life: ms * 1.25, delay: delay + (i % 2) * 24, rise: 0.12, fade: 0.26, hold,
-      });
-    }
+    // Two wheels, one in the other, turning against each other until both let go.
+    for (const ring of [0, 1])
+      for (let i = 0; i < n; i++) {
+        const a0 = begin + ((i + ring * 0.5) / n) * TAU;
+        const rad = at.w * (0.72 + ring * 0.24);
+        add({
+          way: "wheel", cx: at.x, cy: at.y, r0: rad * (ring ? 1.3 : 0.8), r1: rad, a0, a1: a0 + (ring ? -way : way) * TAU * (ring ? 0.34 : 0.55), free: 0.68, vx: 62 * s,
+          ease: inOut, color: ring ? "gold" : i % 3 ? "shape" : "plain", len: (ring ? 26 : 36) * s, end: (ring ? 12 : 16) * s, thick: (ring ? 5.4 : 7.6) * s,
+          life: ms * 1.3, delay: delay + ring * 40, rise: 0.12, fade: 0.26, hold,
+        });
+      }
   };
 
   const harm = (at: Place, from: Place | null, k: number, ms: number, delay: number, hold: Hold | null) => {
@@ -397,36 +433,55 @@
     }
   };
 
-  const guard = (at: Place, ms: number, delay: number, hold: Hold | null) => {
+  /** Sent back to a hand: it is torn off the table, not cut. What held it is left hanging, and drops. */
+  const wrench = (at: Place, k: number, ms: number, delay: number) => {
     const s = unit(at);
-    const n = 16;
-    const len = ((2 * (at.w + at.h)) / n) * 0.8;
+    const n = Math.round(14 + 2 * k);
     for (let i = 0; i < n; i++) {
-      const p = rim(at, (i + 0.5) / n, 4);
-      const far = (34 + rand() * 16) * s;
-      // They reach the edge two thirds in, lie down along it, and stay lit a moment.
+      const p = rim(at, (i + rand() * 0.6) / n, 0);
       add({
-        way: "curve", x: p.x + p.nx * far, y: p.y + p.ny * far, cx: p.x + p.nx * far * 0.5 + wide(8), cy: p.y + p.ny * far * 0.5 + wide(8), tx: p.x, ty: p.y,
-        ease: (t) => outCubic(Math.min(1, t / 0.5)), along: false, turn: p.turn, color: "guard", len: len * 0.7, end: len, thick: 5 * s,
-        life: ms * 1.35, delay: delay + (i % 4) * 14, rise: 0.12, fade: 0.36, hold,
+        x: p.x, y: p.y, vx: p.nx * 60 + wide(70), vy: -(190 + rand() * 170) * s, drag: 1.6, fall: 900 * s, color: i % 4 ? "harm" : "plain",
+        len: 22 * s, end: 8 * s, thick: 6.4 * s, life: ms * (0.7 + rand() * 0.3), delay, rise: 0.04, fade: 0.5,
       });
     }
   };
 
-  /** Where sigils are written on a card: the lower left of its picture. */
-  const pip = (at: Place) => ({ x: at.x - at.w * 0.3, y: at.y + at.h * 0.08 });
+  const guard = (at: Place, ms: number, delay: number, hold: Hold | null) => {
+    const s = unit(at);
+    const n = 14;
+    const len = ((2 * (at.w + at.h)) / n) * 0.96;
+    for (let i = 0; i < n; i++) {
+      const p = rim(at, (i + 0.5) / n, 5);
+      const far = (48 + rand() * 22) * s;
+      // They reach the edge half way in, lie down along it, and stay lit a moment.
+      add({
+        way: "curve", x: p.x + p.nx * far, y: p.y + p.ny * far, cx: p.x + p.nx * far * 0.5 + wide(10), cy: p.y + p.ny * far * 0.5 + wide(10), tx: p.x, ty: p.y,
+        ease: (t) => outCubic(Math.min(1, t / 0.46)), along: false, turn: p.turn + wide(0.05), color: i % 5 ? "guard" : "plain", len: len * 0.6, end: len, thick: 7.6 * s,
+        life: ms * 1.4, delay: delay + (i % 4) * 14, rise: 0.12, fade: 0.36, hold,
+      });
+    }
+    // Closed: each corner catches the light.
+    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const)
+      star(at.x + x * (at.w / 2 + 4), at.y + y * (at.h / 2 + 4), 30 * s, "guard", 300, delay + ms * 0.56, hold);
+  };
+
+  /** Where the `i`th sigil is set: they go down the card's left edge (see MatCard). */
+  const pip = (at: Place, i = 0) => {
+    const size = Math.min(13, Math.max(9, at.w * 0.115));
+    return { x: at.x - at.w / 2, y: at.y - at.h * 0.36 + size / 2 + i * (size + 3) };
+  };
   const chalk = (at: Place, k: number, ms: number, delay: number, hold: Hold | null) => {
     const s = unit(at);
     const c = pip(at);
-    const n = Math.round(9 + 2 * k);
+    const n = Math.round(12 + 2 * k);
     for (let i = 0; i < n; i++) {
       const a0 = (i / n) * TAU + wide(0.2);
       add({
-        way: "wheel", cx: c.x, cy: c.y, r0: (52 + rand() * 20) * s, r1: 1, a0, a1: a0 + 3.7, ease: (t) => t ** 1.7, color: i % 4 === 3 ? "ghost" : "mark",
-        len: (16 + rand() * 5) * s, end: 4, thick: 4.4 * s, life: ms * 0.92, delay: delay + (i % 3) * 22, rise: 0.12, fade: 0.1, hold,
+        way: "wheel", cx: c.x, cy: c.y, r0: (66 + rand() * 30) * s, r1: 1, a0, a1: a0 + 3.9, ease: (t) => t ** 1.6, color: i % 4 === 3 ? "ghost" : "mark",
+        len: (27 + rand() * 8) * s, end: 7 * s, thick: 7 * s, life: ms * 0.92, delay: delay + (i % 3) * 22, rise: 0.12, fade: 0.1, hold,
       });
     }
-    star(c.x, c.y, 36 * s, "ghost", 300, delay + ms * 0.84, hold);
+    star(c.x, c.y, 58 * s, "ghost", 320, delay + ms * 0.84, hold);
   };
 
   const star = (x: number, y: number, size: number, color: Color, life: number, delay = 0, hold: Hold | null = null) =>
@@ -435,8 +490,11 @@
   /** A stroke thrown from one card to another, its tail behind it. Returns how long it takes. */
   const bolt = (from: Place, to: Place, color: Color, ms: number, delay = 0) => {
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
-    const s = unit(to);
+    const s = Math.max(1, unit(to));
     const life = Math.min(ms, 70 + dist * 0.28);
+    const gap = 9;
+    // As long as the way between two of them, so the tail is one line however fast it goes.
+    const reach = Math.max(1, ((dist / life) * gap * 1.5) / 40);
     const bend = Math.min(70, dist * 0.16) * (to.x >= from.x ? -1 : 1);
     const cx = (from.x + to.x) / 2 - ((to.y - from.y) / (dist || 1)) * bend;
     const cy = (from.y + to.y) / 2 + ((to.x - from.x) / (dist || 1)) * bend;
@@ -444,8 +502,8 @@
       const loose = i * 1.1 * s;
       add({
         way: "curve", x: from.x, y: from.y, cx: cx + wide(loose), cy: cy + wide(loose), tx: to.x + wide(loose), ty: to.y + wide(loose),
-        ease: (t) => t ** 1.35, color: i === 0 ? "plain" : color, len: (i === 0 ? 40 : 30 - i * 2) * s, end: (i === 0 ? 46 : 24 - i * 2) * s,
-        thick: (i === 0 ? 8 : 6.4 - i * 0.5) * s, life, delay: delay + i * 9, alpha: i === 0 ? 1 : 0.95 - i * 0.07, rise: 0.02, fade: 0.06,
+        ease: (t) => t ** 1.35, color: i === 0 ? "plain" : color, len: (i === 0 ? 50 : (40 - i * 2.4) * reach) * s, end: (i === 0 ? 58 : (40 - i * 2.4) * reach * 1.25) * s,
+        thick: (i === 0 ? 11 : 9 - i * 0.6) * s, life, delay: delay + i * gap, alpha: i === 0 ? 1 : 0.95 - i * 0.07, rise: 0.02, fade: 0.06,
       });
     }
     return life;
@@ -457,7 +515,7 @@
     for (let i = 0; i < n; i++)
       add({
         way: "curve", x: a.x, y: a.y, cx: (a.x + b.x) / 2 + wide(3), cy: (a.y + b.y) / 2 + wide(3), tx: b.x, ty: b.y, ease: inOut, color: i ? color : "plain",
-        len: Math.min(26, dist * 0.4) * s, end: 14 * s, thick: (5.4 - i * 0.5) * s, life: ms, delay: delay + i * 16, rise: 0.05, fade: 0.15,
+        len: Math.min(34, dist * 0.45) * s, end: 20 * s, thick: (7.6 - i * 0.6) * s, life: ms, delay: delay + i * 16, rise: 0.05, fade: 0.15,
       });
   };
 
@@ -470,7 +528,7 @@
       const a = Math.atan2(p.y - at.y, p.x - at.x);
       add({
         way: "curve", x: p.x, y: p.y, cx: p.x, cy: p.y, tx: p.x + Math.cos(a) * far * s, ty: p.y + Math.sin(a) * far * s, ease: outCubic, color,
-        len: 14 * s, end: 5 * s, thick: thick * s, life: life * (0.8 + rand() * 0.4), delay, rise: 0.04, fade: 0.6, hold,
+        len: 20 * s, end: 8 * s, thick: thick * 1.35 * s, life: life * (0.8 + rand() * 0.4), delay, rise: 0.04, fade: 0.6, hold,
       });
     }
   };
@@ -482,7 +540,7 @@
       gain(at, goes, k, cue.ms, delay, hold);
     },
     shape: (at, _, cue, k, delay, hold) => shape(at, k, cue.ms, delay, hold),
-    harm: (at, from, cue, k, delay, hold) => harm(at, from, k, cue.ms, delay, hold),
+    harm: (at, from, cue, k, delay, hold) => (cue.op === "bounce" ? wrench(at, k, cue.ms, delay) : harm(at, from, k, cue.ms, delay, hold)),
     guard: (at, _, cue, _k, delay, hold) => guard(at, cue.ms, delay, hold),
     mark: (at, _, cue, k, delay, hold) => chalk(at, k, cue.ms, delay, hold),
   };
@@ -519,7 +577,7 @@
       const at = placeOfCard(card);
       if (!at) return;
       const hold = holdOf(card);
-      const wait = touched.length && from ? bolt(from, at, cue.kind, Math.min(190, cue.ms * 0.32), i * 18) + i * 18 : 0;
+      const wait = touched.length && from ? bolt(from, at, cue.kind, Math.min(cue.op === "bounce" ? 130 : 190, cue.ms * 0.32), i * 18) + i * 18 : 0;
       EFFECT[cue.kind](at, from && touched.length ? from : null, cue, k * few, wait, hold);
     });
   };
@@ -578,17 +636,10 @@
         if (!end) return;
         const t = cue.ms * 0.62;
         const s = unit(end);
-        // The last card rings: two rings of strokes going out from it.
-        for (const ring of [0, 1])
-          for (let i = 0; i < 18; i++) {
-            const a = (i / 18) * TAU + ring * 0.17;
-            const [r0, r1] = [end.w * 0.5, end.w * (1.15 + ring * 0.55)];
-            add({
-              way: "curve", x: end.x + Math.cos(a) * r0, y: end.y + Math.sin(a) * r0, cx: end.x + Math.cos(a) * r1 * 0.8, cy: end.y + Math.sin(a) * r1 * 0.8, tx: end.x + Math.cos(a) * r1, ty: end.y + Math.sin(a) * r1,
-              ease: outCubic, along: false, turn: a + Math.PI / 2, color: ring ? "gold" : "plain", len: 15 * s, end: 32 * s, thick: 4.6 * s, life: 520, delay: t + ring * 90, rise: 0.05, fade: 0.6,
-            });
-          }
-        star(end.x, end.y, 120 * s, "gold", 460, t);
+        // The last card sounds: light thrown out from all of its edge, over the rings the mat draws.
+        flare(end, "gold", 26, 120, 640, t, null, 6);
+        flare(end, "plain", 14, 62, 420, t, null, 7);
+        star(end.x, end.y, 110 * s, "gold", 480, t);
         return;
       }
       case "ward": {
@@ -613,12 +664,12 @@
       case "sigils": {
         const at = placeOfCard(cue.card);
         if (!at) return;
-        const c = pip(at);
         const hold = holdOf(cue.card);
         for (let i = 0; i < Math.min(5, cue.n); i++) {
-          star(c.x, c.y, 30 * unit(at), "mark", 280, 40 + i * 80, hold);
+          const c = pip(at, Math.min(4, Math.max(0, cue.total - cue.n) + i));
+          star(c.x, c.y, 40 * unit(at), "ghost", 300, 120 + i * 80, hold);
           for (let j = 0; j < 4; j++)
-            add({ x: c.x, y: c.y, vx: wide(90), vy: -30 - rand() * 60, drag: 3, fall: 240, color: "mark", len: 8, end: 3, thick: 3, life: 340, delay: 60 + i * 80, hold });
+            add({ x: c.x, y: c.y, vx: wide(90), vy: -30 - rand() * 60, drag: 3, fall: 240, color: "mark", len: 13, end: 5, thick: 5, life: 380, delay: 130 + i * 80, hold });
         }
         return;
       }
@@ -655,7 +706,7 @@
         if (!at.length) return;
         const each = Math.min(70, (cue.ms * 0.55) / at.length);
         const mid = { x: innerWidth / 2, y: innerHeight / 2 };
-        const few = Math.max(4, Math.floor(150 / at.length));
+        const few = Math.max(6, Math.floor(180 / at.length));
         at.forEach((p, i) => {
           const s = unit(p);
           flare(p, "gold", Math.min(8, few), 20, 460, i * each, null, 4.6);
@@ -663,11 +714,13 @@
           for (let j = 0; j < Math.min(5, few / 2); j++)
             add({ x: p.x + wide(p.w * 0.5), y: p.y - p.h * 0.2, vx: wide(24), vy: (-60 - rand() * 90) * s, drag: 0.7, color: j % 2 ? "gold" : "plain", len: 13 * s, end: 5, thick: 4, life: 800 + rand() * 500, delay: i * each + rand() * 160, fade: 0.6 });
           // Then every card gives its light to the middle, where the wheel will turn.
-          for (let j = 0; j < Math.min(5, few / 2); j++) {
+          for (let j = 0; j < Math.min(9, few / 2); j++) {
             const [x, y] = [p.x + wide(p.w * 0.4), p.y + wide(p.h * 0.4)];
-            add({ way: "curve", x, y, cx: (x + mid.x) / 2 - (y - mid.y) * 0.35, cy: (y + mid.y) / 2 + (x - mid.x) * 0.35, tx: mid.x + wide(10), ty: mid.y + wide(10), ease: (t) => t ** 2.4, color: j % 3 ? "gold" : "plain", len: 24, end: 34, thick: 5.4, life: 430, delay: Math.max(0, cue.ms - 470) + j * 22, rise: 0.15, fade: 0.05 });
+            add({ way: "curve", x, y, cx: (x + mid.x) / 2 - (y - mid.y) * 0.35, cy: (y + mid.y) / 2 + (x - mid.x) * 0.35, tx: mid.x + wide(10), ty: mid.y + wide(10), ease: (t) => t ** 2.4, color: j % 3 ? "gold" : "plain", len: 34, end: 52, thick: 7.4, life: 430, delay: Math.max(0, cue.ms - 470) + j * 22, rise: 0.15, fade: 0.05 });
           }
         });
+        star(mid.x, mid.y, 190, "gold", 620, cue.ms - 60);
+        star(mid.x, mid.y, 110, "plain", 420, cue.ms - 40);
         return;
       }
       case "progress": {
@@ -686,11 +739,18 @@
         const [p, q] = [placeOf(a), placeOf(b)];
         const [l, r] = [Math.min(p.x, q.x) - p.w / 2, Math.max(p.x, q.x) + p.w / 2];
         const [t, h] = [Math.min(p.y, q.y) - p.h / 2, Math.abs(q.y - p.y) + p.h];
-        const n = 44;
-        for (let i = 0; i < n; i++) {
-          const x = l + ((r - l) * (i + rand())) / n;
-          const u = cue.mine ? (x - l) / (r - l) : 1 - (x - l) / (r - l);
-          add({ x, y: t + rand() * h, vx: (cue.mine ? 1 : -1) * 150, vy: 0, drag: 2, along: true, color: i % 4 ? "gold" : "plain", len: 16, end: 58 + rand() * 40, thick: 3.6, life: 420, delay: u * cue.ms * 0.62, alpha: cue.mine ? 0.75 : 0.4, rise: 0.25, fade: 0.6 });
+        // Laid as shading is: slanted strokes side by side, the hand going across once.
+        const [cols, rows] = [26, 5];
+        // It passes under the cards: none of it is drawn over one.
+        const covers = [...document.querySelectorAll<HTMLElement>(`[data-spot^="${cue.seat},"][data-card]`)].map((el) => el.getBoundingClientRect());
+        for (let i = 0; i < cols * rows; i++) {
+          const x = l + ((r - l) * ((i % cols) + rand())) / cols;
+          const y = t + (h * (Math.floor(i / cols) + 0.15 + rand() * 0.7)) / rows;
+          const reach = h * 0.06;
+          if (covers.some((c) => x > c.left - reach && x < c.right + reach && y > c.top - reach && y < c.bottom + reach)) continue;
+          const u = (x - l) / (r - l) + (0.5 - (y - t) / h) * 0.12;
+          const front = cue.mine ? u : 1 - u;
+          add({ x, y, vx: (cue.mine ? 1 : -1) * 46, vy: 0, drag: 3, along: false, turn: -1.02 + wide(0.07), color: i % 5 ? "gold" : "plain", len: h * 0.11, end: h * 0.17, thick: 6, life: 380, delay: Math.max(0, front) * cue.ms * 0.62, alpha: cue.mine ? 0.62 : 0.3, rise: 0.22, fade: 0.62 });
         }
         return;
       }
@@ -715,30 +775,15 @@
 
   const landed = (cue: Extract<Cue, { t: "land" }>) => {
     const at = placeOfCard(cue.card);
-    const v = table.shown;
-    if (!at || !v) return;
+    if (!at) return;
     const s = unit(at);
-    // Dust from under the edges, low and quick.
-    for (let i = 0; i < 12; i++) {
-      const p = rim(at, (i + rand()) / 12, 1);
+    // Dust from under the edges, low and quick. Its links are struck on the mat itself (MatFx).
+    const n = 16;
+    for (let i = 0; i < n; i++) {
+      const p = rim(at, (i + rand()) / n, 1);
       const a = Math.atan2(p.y - at.y, p.x - at.x) + wide(0.3);
-      const far = (12 + rand() * 18) * s;
-      add({ way: "curve", x: p.x, y: p.y, cx: p.x, cy: p.y, tx: p.x + Math.cos(a) * far, ty: p.y + Math.sin(a) * far + 3, ease: outCubic, color: "dust", len: 13 * s, end: 5, thick: 3.4, alpha: 0.8, life: 260 + rand() * 140, rise: 0.05, fade: 0.7 });
-    }
-    // Each line the card makes is struck: a spark runs out along it and bursts on the other card.
-    const reached = new Set(
-      sightlines(v, cue.mat).flatMap((l) => (l.connected && l.hit ? (l.from === cue.card ? [l.hit] : []) : [])),
-    );
-    let i = 0;
-    for (const id of reached) {
-      const to = placeOfCard(id);
-      if (!to) continue;
-      const [a, b] = [edgeToward(at, to), edgeToward(to, at)];
-      run(a, b, "path", 5, 190, 50 + i * 45, s * 1.2);
-      flare({ ...a, w: 8, h: 8 }, "plain", 5, 13, 240, 50 + i * 45, null);
-      flare({ ...b, w: 8, h: 8 }, "path", 9, 24, 340, 200 + i * 45, null, 4.6);
-      star(b.x, b.y, 42 * s, "plain", 260, 200 + i * 45);
-      i++;
+      const far = (14 + rand() * 24) * s;
+      add({ way: "curve", x: p.x, y: p.y, cx: p.x, cy: p.y, tx: p.x + Math.cos(a) * far, ty: p.y + Math.sin(a) * far + 3, ease: outCubic, color: "dust", len: 18 * s, end: 8 * s, thick: 5, alpha: 0.85, life: 300 + rand() * 160, rise: 0.05, fade: 0.7 });
     }
   };
 

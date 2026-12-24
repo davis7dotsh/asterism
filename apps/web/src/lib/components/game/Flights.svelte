@@ -109,8 +109,9 @@
     const { from } = f;
     const lift = s.lift ?? 0;
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
-    const arc = Math.min(s.arc[2], Math.max(s.arc[1], dist * s.arc[0]));
-    const side = Math.sign(to.x - from.x) || 1;
+    // Let go right over its place, it only drops: no arc, no swing.
+    const arc = Math.min(s.arc[2], Math.max(s.arc[1], dist * s.arc[0]), dist * 0.4);
+    const side = (Math.sign(to.x - from.x) || 1) * Math.min(1, dist / 180);
     const fromW = from.w || to.w * 1.06;
     const toIcon = to.w < 48 && fromW > 48;
     const fromIcon = fromW < 48 && to.w > 48;
@@ -208,8 +209,9 @@
   };
 
   const fly = (cue: FlightCue) => {
-    // Measured before the board changes: this is where the card still is.
-    const el = cardEl(cue.card);
+    // Measured before the board changes: this is where the card still is. One out of a deck or a
+    // void was nowhere on the table.
+    const el = cue.from.at === "deck" || cue.from.at === "void" ? null : cardEl(cue.card);
     const from =
       cue.from.at === "point" ? placeOfAnchor(cue.from, ratio) : el ? placeOf(el) : placeOfAnchor(cue.from, ratio);
     hide(el);
@@ -218,7 +220,7 @@
       const to = (now && now !== el ? placeOf(now) : null) ?? placeOfAnchor(cue.to, ratio);
       if (!from || !to || to.w === 0) return show(now ?? el);
       hide(now);
-      const at = from.w === 0 ? { ...from, w: to.w * 1.08, h: to.h * 1.08, turn: -4 } : from;
+      const at = from.w === 0 ? { ...from, w: to.w * 1.08, h: to.h * 1.08, turn: 0 } : from;
       flying.add(cue.card);
       flights = [
         ...flights,

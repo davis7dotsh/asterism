@@ -20,7 +20,9 @@ import type { Batch, GameSession } from "./types.ts";
 
 const STORE = "asterism:practice";
 /** The breath the bot takes before it acts, once the table has shown the last thing. */
-const BREATH = { move: 500, choice: 350, end: 800 } as const;
+const BREATH = { move: 500, choice: 350, end: 700 } as const;
+/** In a long turn each breath is a little shorter than the last, down to half. */
+const quicker = (moves: number) => Math.max(0.5, 0.88 ** moves);
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.max(0, ms)));
 
@@ -55,6 +57,7 @@ export class LocalSession implements GameSession {
   /** Changes whenever what the bot is thinking about is no longer the game. */
   #round = 0;
   #thinker = createThinker();
+  #hurried = false;
 
   constructor(
     setup: PracticeSetup,
@@ -97,7 +100,7 @@ export class LocalSession implements GameSession {
   }
 
   #emit(batch: Batch) {
-    this.#shown = Promise.all([...this.#listeners].map((fn) => fn(batch)));
+    this.#shown = Promise.all([...this.#listeners].map(async (fn) => fn(batch)));
   }
 
   #apply(seat: Seat, action: Action) {
@@ -130,6 +133,7 @@ export class LocalSession implements GameSession {
   async #runBot() {
     const round = ++this.#round;
     const bot = other(this.seat);
+    let moves = 0;
     while (this.#state && actingSeat(this.#state) === bot) {
       const s = this.#state;
       const thought = this.#thinker.think(viewFor(s, bot), this.level, s.rng ^ s.turn);
@@ -139,10 +143,15 @@ export class LocalSession implements GameSession {
       if (round !== this.#round) return;
       const breath =
         action?.type === "endTurn" ? BREATH.end : s.pending ? BREATH.choice : BREATH.move;
-      await pause(breath * settings.pace - (performance.now() - seen));
+      const wait = breath * quicker(moves++) * settings.pace * (this.#hurried ? 0.3 : 1);
+      await pause(wait - (performance.now() - seen));
       if (round !== this.#round || !action) return;
       this.#apply(bot, action);
     }
+  }
+
+  hurry(on: boolean) {
+    this.#hurried = on;
   }
 
   act(action: Action) {

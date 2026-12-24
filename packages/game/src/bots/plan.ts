@@ -11,12 +11,16 @@ import {
   type Taste,
   defIndex,
   hasReveal,
+  lonely,
   lostDraws,
   measure,
+  mended,
   priceHarm,
   readTable,
   reading,
   routes,
+  stamp,
+  survey,
   turnsMatter,
 } from "./sense.ts";
 
@@ -44,25 +48,31 @@ const step = (state: GameState, seat: Seat, action: Action) => {
 
 /** The whole position for `me`: own mat against theirs. Leaves own details in `reading`. */
 const weighUp = (table: Table, me: Seat, taste: Taste) => {
-  const theirs = taste.threat > 0 ? taste.threat * measure(table.sides[other(me)], table.seen[other(me)]) : 0;
-  return measure(table.sides[me], table.seen[me]) - theirs;
+  const theirs =
+    taste.threat > 0 ? taste.threat * mended(table.sides[other(me)], table.seen[other(me)]) : 0;
+  return mended(table.sides[me], table.seen[me]) - theirs;
 };
 
 /** `Table` for a position reached while planning, priced as at the start of the decision. */
 const tableOf = (state: GameState, taste: Taste, priced: Table | null) => {
   const table = readTable(state, taste);
-  if (priced)
+  if (priced) {
     for (const seat of [0, 1] as const) {
-      const { flip, destroy, burn } = priced.seen[seat].worth;
+      // A hand filling up on the way must not make every draw engine look worthless.
+      const { flip, destroy, burn, draw, search, recover } = priced.seen[seat].worth;
       const husks = table.sides[other(seat)];
       const any = husks.def.some((d, i) => d >= 0 && !husks.up[i] && husks.mine[i]);
       Object.assign(table.seen[seat].worth, {
         flip,
         destroy,
+        draw,
+        search,
+        recover,
         burn: any ? Math.max(burn, 7 * taste.threat + destroy - flip) : 2,
       });
     }
-  else priceHarm(table);
+    stamp(table);
+  } else priceHarm(table);
   return table;
 };
 
@@ -101,6 +111,11 @@ const lively = (side: Side, table: Table, me: Seat) => {
   return v + 0.8 * reading.now;
 };
 
+/** Cells tried for a card that would touch nothing. */
+const LONELY = 3;
+const inCorner = (cell: number, cols: number, rows: number) =>
+  (cell % cols === 0 || cell % cols === cols - 1) && (cell < cols || cell >= cols * (rows - 1));
+
 /**
  * Every way to play one of `cards`, scored by the board it makes. `cards` are distinct, known hand
  * cards; the opponent's mat does not change, so only the bot's own is measured.
@@ -112,6 +127,7 @@ const placements = (table: Table, me: Seat, state: GameState, cards: ReadonlyArr
   const out: Placed[] = [];
   const free: number[] = [];
   for (let i = 0; i < side.def.length; i++) if (side.def[i]! < 0) free.push(i);
+  const corners = seen.goal.type === "corners";
   // With no cell left, a card the opponent planted here may still be played over.
   if (free.length === 0) return out;
   for (const card of cards) {
@@ -124,15 +140,27 @@ const placements = (table: Table, me: Seat, state: GameState, cards: ReadonlyArr
         : []),
       ...(hasReveal(def) ? [{ up: false, reversed: false, placement: "down" as const }] : []),
     ];
-    for (const w of ways)
+    for (const w of ways) {
+      survey(side, seen);
+      const alone: { cell: number; open: number }[] = [];
+      const tries: number[] = [];
       for (const cell of free) {
-        const score = trying(side, cell, def, w.up, w.reversed, true, () => lively(side, table, me));
+        const open = lonely(seen, cell, def, w.up, w.reversed);
+        if (open < 0 || (corners && inCorner(cell, seen.cols, seen.rows))) tries.push(cell);
+        else alone.push({ cell, open });
+      }
+      alone.sort((a, b) => b.open - a.open);
+      for (const cell of [...tries, ...alone.slice(0, LONELY).map((x) => x.cell)]) {
+        const score = trying(side, cell, def, w.up, w.reversed, true, () =>
+          lively(side, table, me),
+        );
         out.push({
           action: { type: "play", card, cell: indexCell(config, cell), placement: w.placement },
           score,
           card,
         });
       }
+    }
   }
   return out;
 };
@@ -197,7 +225,10 @@ const wedge = (table: Table, me: Seat, state: GameState, spare: CardId): Placed 
 // ---------------------------------------------------------------------------
 
 /** Change a mat, look at it, change it back. */
-const peek = (fields: ReadonlyArray<readonly [Uint8Array | Int16Array, number, number]>, look: () => number) => {
+const peek = (
+  fields: ReadonlyArray<readonly [Uint8Array | Int16Array, number, number]>,
+  look: () => number,
+) => {
   const before = fields.map(([a, i]) => a[i]!);
   for (const [a, i, v] of fields) a[i] = v;
   const out = look();
@@ -205,17 +236,33 @@ const peek = (fields: ReadonlyArray<readonly [Uint8Array | Int16Array, number, n
   return out;
 };
 
-const swapCells = (side: Side, a: number, b: number) =>
-  Object.values(side).flatMap((arr: Uint8Array | Int16Array) => [
-    [arr, a, arr[b]!] as const,
-    [arr, b, arr[a]!] as const,
-  ]);
+/** Trade two cells of a mat, look, and trade them back. */
+const traded = (side: Side, a: number, b: number, look: () => number) => {
+  const trade = (arr: Uint8Array | Int16Array) => {
+    const v = arr[a]!;
+    arr[a] = arr[b]!;
+    arr[b] = v;
+  };
+  const all = () => {
+    trade(side.def);
+    trade(side.up);
+    trade(side.rev);
+    trade(side.spent);
+    trade(side.ward);
+    trade(side.sig);
+    trade(side.mine);
+  };
+  all();
+  const out = look();
+  all();
+  return out;
+};
 
 /** The bot's answer to the prompt in front of it. */
-const answer = (state: GameState, me: Seat, taste: Taste): Action => {
+const answer = (state: GameState, me: Seat, taste: Taste, priced: Table | null): Action => {
   const pending = state.pending!;
   const p = pending.prompt!;
-  const table = tableOf(state, taste, null);
+  const table = tableOf(state, taste, priced);
   const foe = other(me);
   const foeSeen = table.seen[foe];
 
@@ -228,7 +275,8 @@ const answer = (state: GameState, me: Seat, taste: Taste): Action => {
   if (p.type === "chooseDeckCard") {
     const cards = p.options.map((o) => o.id);
     let best: Placed | null = null;
-    for (const x of placements(table, me, state, cards)) if (!best || x.score > best.score) best = x;
+    for (const x of placements(table, me, state, cards))
+      if (!best || x.score > best.score) best = x;
     const card = best?.card ?? cards[0];
     return card ? { type: "pickCard", card } : { type: "skip" };
   }
@@ -242,26 +290,35 @@ const answer = (state: GameState, me: Seat, taste: Taste): Action => {
     return null;
   };
   const base = { own: 0, foe: 0 };
-  base.foe = measure(table.sides[foe], foeSeen);
+  base.foe = mended(table.sides[foe], foeSeen);
   base.own = lively(table.sides[me], table, me);
   /** Gain to `me` of a change to one mat. Statics reach across, but that is a rounding error here. */
+  const worthOf = (mat: Seat) =>
+    mat === me ? lively(table.sides[me], table, me) : mended(table.sides[foe], foeSeen);
+  const change = (mat: Seat, v: number) =>
+    mat === me ? v - base.own : taste.threat * (base.foe - v);
   const gain = (
     mat: Seat,
     fields: ReadonlyArray<readonly [Uint8Array | Int16Array, number, number]>,
   ) =>
-    mat === me
-      ? peek(fields, () => lively(table.sides[me], table, me)) - base.own
-      : taste.threat * (base.foe - peek(fields, () => measure(table.sides[foe], foeSeen)));
+    change(
+      mat,
+      peek(fields, () => worthOf(mat)),
+    );
+  const trade = (mat: Seat, a: number, b: number) =>
+    change(
+      mat,
+      traded(table.sides[mat], a, b, () => worthOf(mat)),
+    );
 
-  const empty = (mat: Seat) =>
-    state.mats[mat].flatMap((s, i) => (s ? [] : [i]));
+  const empty = (mat: Seat) => state.mats[mat].flatMap((s, i) => (s ? [] : [i]));
 
   if (p.type === "chooseCell") {
     const from = at(p.card)!.index;
     let best: Action = { type: "skip" };
     let most = 0.01;
     for (const cell of p.options) {
-      const v = gain(p.mat, swapCells(table.sides[p.mat], from, cellIndex(state.config, cell)));
+      const v = trade(p.mat, from, cellIndex(state.config, cell));
       if (v > most) {
         most = v;
         best = { type: "pickCell", cell };
@@ -293,7 +350,9 @@ const answer = (state: GameState, me: Seat, taste: Taste): Action => {
               [side.rev, index, 0],
             ]) + (hasReveal(side.def[index]!) ? 12 : 0)
           );
-        return gain(mat, [[side.up, index, 0]]) + (hasReveal(side.def[index]!) && mat === me ? 8 : 0);
+        return (
+          gain(mat, [[side.up, index, 0]]) + (hasReveal(side.def[index]!) && mat === me ? 8 : 0)
+        );
       case "rotate":
         return gain(mat, [[side.rev, index, side.rev[index] ? 0 : 1]]);
       case "destroy": {
@@ -315,18 +374,18 @@ const answer = (state: GameState, me: Seat, taste: Taste): Action => {
           ? slideCells(state, mat, index).map((c) => c.y * cols + c.x)
           : empty(mat);
         let best = -1;
-        for (const c of cells) best = Math.max(best, gain(mat, swapCells(side, index, c)));
+        for (const c of cells) best = Math.max(best, trade(mat, index, c));
         return best;
       }
       case "swap": {
         if (pending.picked !== null) {
           const first = at(pending.picked);
-          return first ? gain(mat, swapCells(side, first.index, index)) : -1;
+          return first ? trade(mat, first.index, index) : -1;
         }
         let best = -1;
         state.mats[mat].forEach((s, i) => {
           if (s && i !== index && !(mat !== me && s.ward))
-            best = Math.max(best, gain(mat, swapCells(side, index, i)));
+            best = Math.max(best, trade(mat, index, i));
         });
         return best;
       }
@@ -347,12 +406,12 @@ const answer = (state: GameState, me: Seat, taste: Taste): Action => {
 };
 
 /** Answer every prompt of an effect being tried out. */
-const settle = (state: GameState, me: Seat, taste: Taste) => {
+const settle = (state: GameState, me: Seat, taste: Taste, priced: Table) => {
   let s = state;
   for (let i = 0; i < 40 && s.pending?.prompt && s.winner === null; i++) {
     const p = s.pending.prompt;
     // Their forced discard: assume any card goes.
-    const next = step(s, p.seat, p.seat === me ? answer(s, me, taste) : { type: "skip" });
+    const next = step(s, p.seat, p.seat === me ? answer(s, me, taste, priced) : { type: "skip" });
     if (!next) return s;
     s = next;
   }
@@ -379,7 +438,9 @@ const mark = (s: GameState, me: Seat) =>
     .map((m) =>
       m
         .map((x) =>
-          x ? `${x.id}${x.face === "up" ? "" : "d"}${x.reversed ? "r" : ""}${x.spent ? "s" : ""}${x.ward ? "w" : ""}${x.sigils || ""}` : "",
+          x
+            ? `${x.id}${x.face === "up" ? "" : "d"}${x.reversed ? "r" : ""}${x.spent ? "s" : ""}${x.ward ? "w" : ""}${x.sigils || ""}`
+            : "",
         )
         .join(),
     )
@@ -427,7 +488,7 @@ const planTurn = (root: GameState, me: Seat, taste: Taste, effort: Effort): Acti
       for (const action of steps(node.state, me, node.table, effort)) {
         const stepped = step(node.state, me, action);
         if (!stepped) continue;
-        const state = settle(stepped, me, taste);
+        const state = settle(stepped, me, taste, priced);
         if (state.pending) continue;
         const key = mark(state, me);
         if (seenBoards.has(key)) continue;
@@ -437,9 +498,7 @@ const planTurn = (root: GameState, me: Seat, taste: Taste, effort: Effort): Acti
         if (rest >= WIN) return first;
         // Drawing with plays left shows cards before they are chosen: worth doing first.
         const news =
-          state.players[me].plays > 0
-            ? state.players[me].hand.length - known(state, me).length
-            : 0;
+          state.players[me].plays > 0 ? state.players[me].hand.length - known(state, me).length : 0;
         const line = { state, first, rest, hope: hope + 1.5 * news, table };
         grown.push(line);
         if (rest > bar) {
@@ -454,12 +513,7 @@ const planTurn = (root: GameState, me: Seat, taste: Taste, effort: Effort): Acti
 };
 
 /** The few steps worth trying from a position. */
-const steps = (
-  state: GameState,
-  me: Seat,
-  table: Table,
-  effort: Effort,
-): ReadonlyArray<Action> => {
+const steps = (state: GameState, me: Seat, table: Table, effort: Effort): ReadonlyArray<Action> => {
   const p = state.players[me];
   const out: Action[] = [];
   const side = table.sides[me];
@@ -490,7 +544,8 @@ const steps = (
     const w = wedge(table, me, state, spare()[0]!);
     if (w) out.push(w.action);
   }
-  if (p.plays === 0 && canOffer(state.config, p) && cards.length >= 2 && hasRoom(state, me)) {
+  // Before a play as well as after: a play can close the gap that allows the offering.
+  if (canOffer(state, me) && cards.length >= 3 && hasRoom(state, me)) {
     const [a, b] = spare();
     out.push({ type: "offer", cards: [a!, b!] });
   }
@@ -506,8 +561,7 @@ const weakHand = (state: GameState, me: Seat) => {
 /** Same action, field by field. Offerings ignore order. */
 const same = (a: Action, b: Action): boolean => {
   if (a.type !== b.type) return false;
-  if (a.type === "offer" && b.type === "offer")
-    return a.cards.every((c) => b.cards.includes(c));
+  if (a.type === "offer" && b.type === "offer") return a.cards.every((c) => b.cards.includes(c));
   if (a.type === "play" && b.type === "play")
     return (
       a.card === b.card &&
@@ -527,7 +581,7 @@ export const createPlanner =
     const state = stateFromView(view, seed);
     const pick = (a: Action | null | undefined) => a && legal.find((x) => same(a, x));
     if (state.pending?.prompt)
-      return pick(answer(state, me, taste)) ?? legal[legal.length - 1]!;
+      return pick(answer(state, me, taste, null)) ?? legal[legal.length - 1]!;
     const redraw = legal.find((a) => a.type === "mulligan");
     if (redraw && weakHand(state, me)) return redraw;
     const plan = pick(planTurn(state, me, taste, effort));

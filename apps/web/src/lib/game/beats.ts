@@ -423,6 +423,13 @@ const detailMoments = (
 const amountOf = (e: Of<"effect">, details: ReadonlyArray<GameEvent>) =>
   e.op === "mark" ? details.filter(is("marked")).reduce((n, m) => n + m.n, 0) : e.n;
 
+/** Said when an effect that counts something came to none. */
+const EMPTY: Readonly<Record<string, string>> = {
+  mark: "No sigils",
+  draw: "No cards left",
+  discard: "Empty hand",
+};
+
 /** A step of `quick` time: everything in a beat but its first and last moments of a batch shrinks alike. */
 const faster = (b: Beat, k: number): Beat =>
   k === 1
@@ -662,8 +669,10 @@ export const beatsOf = (events: ReadonlyArray<GameEvent>, scene: Scene): Readonl
         const inner = detailMoments(details, lead + (n > 0 ? 60 : 0), head.source);
         // You turned the choice down: nothing to show for it.
         const declined = head.type === "skipped" && head.reason === "declined";
-        const didNothing = head.type === "skipped" || (head.op === "mark" && n === 0);
-        const label = head.type === "effect" ? "No sigils" : null;
+        // It resolved, but there was nothing to give: "Draw 0" is no news to float over a card.
+        const empty = head.type === "effect" && n === 0 ? EMPTY[head.op] : undefined;
+        const didNothing = head.type === "skipped" || empty !== undefined;
+        const label = empty ?? null;
         const lit: Moment =
           head.type === "effect" && !didNothing
             ? {

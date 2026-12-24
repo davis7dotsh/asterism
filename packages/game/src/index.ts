@@ -6,7 +6,7 @@
  * - Geometry helpers work on a `GameState` or a `PlayerView` alike.
  */
 export * from "./schema.ts";
-export { DEFAULT_RULES, MAT_PRESETS, makeRules } from "./config.ts";
+export { DEFAULT_RULES, MAT_PRESETS, OFFERING_GAP, OFFERING_HAND, makeRules } from "./config.ts";
 export { CARDS, CARD_LIST, UNKNOWN_CARD, getCard } from "./cards.ts";
 export { DECK_SIZE, PRESET_DECKS, type PresetDeck, validateDeck } from "./decks.ts";
 export {
@@ -22,7 +22,7 @@ export { describeEvent } from "./log.ts";
 export { GLOSSARY, type GlossaryEntry, glossaryFor } from "./glossary.ts";
 export { eventsFor, stateFromView, viewFor } from "./view.ts";
 export { type CardPreview, type EffectPreview, describeEffect, previewInvoke } from "./preview.ts";
-export { goalMet, goalOf, goalProgress, goalTextOn } from "./goals.ts";
+export { goalCards, goalMet, goalOf, goalProgress, goalTextOn } from "./goals.ts";
 export {
   type Board,
   type BoardWithBonus,

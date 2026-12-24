@@ -30,7 +30,7 @@
 {#if extra}
   <button
     type="button"
-    class={["side", { compact }]}
+    class={["side", { compact, dim: extra.dim, lit: extra.tone === "go" }]}
     style:left="{side.x}px"
     style:top="{side.y}px"
     style:width="{side.w}px"
@@ -59,7 +59,7 @@
   title={deed.title}
   onclick={() => press(deed)}
 >
-  <span class="label">{deed.label}{#if deed.key && !compact}<kbd>{deed.key}</kbd>{/if}</span>
+  <span class="label">{deed.label}{#if deed.key && !deed.note && !compact}<kbd>{deed.key}</kbd>{/if}</span>
   {#if deed.note}<span class="note">{deed.note}</span>{/if}
 </button>
 
@@ -103,10 +103,17 @@
     background-image: var(--px-hatch-lilac);
     border-image: var(--px-edge-gold-strong);
   }
-  .side:disabled {
+  /* Something you can do that you mostly cannot: worth seeing. */
+  .side.lit {
+    color: var(--gold-hi);
+    border-image: var(--px-edge-gold-strong);
+  }
+  .side:disabled,
+  .side.dim {
     color: #8f8570;
     cursor: default;
   }
+  .side.dim svg,
   .side:disabled svg {
     opacity: 0.45;
   }
@@ -127,6 +134,7 @@
     position: relative;
     font-family: var(--font-serif);
     font-size: 27px;
+    font-variant-numeric: lining-nums;
     line-height: 1.05;
     font-weight: 700;
   }

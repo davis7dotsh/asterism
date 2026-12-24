@@ -32,12 +32,14 @@ Working title: **Asterism** (OPEN).
 
 Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellation**, **focus**, **invoke**, **power**, **Great Work** (win-condition card, name OPEN), **lesser** / **major** cards, **the void** (each player's pile of destroyed, discarded and played-over cards). Full keyword list: `GLOSSARY` in `packages/game`.
 
-- Two players. Deck: 24 cards plus 1 Great Work. Opening hand 4. No hand limit. An empty deck just means no draw.
+- Two players. Deck: 24 cards plus 1 Great Work. Opening hand 4, which each player may shuffle back and redraw once, before their first action. With 8 or more cards in hand, effects bring no more; the draw that opens a turn always comes. An empty deck just means no draw.
 - Mat: 8 columns × 4 rows per player (first played on 5×3; OPEN: 4×4, 6×4). Casual play uses an 8 × 5 table, the bounded stand-in for the unbounded casual canvas.
 - Turn: draw 1, then a free-order main phase, then end turn.
   - Play at most one card from hand into an empty cell of your own mat: upright, reversed, or face down.
+  - The offering, once a turn, only while your opponent has at least 2 more face-up cards than you: put two cards from your hand under your deck to play one more.
   - Instead of playing, you may flip one of your face-down cards face up (OPEN: flipping is free).
-  - Invoke each constellation at most once per turn. A card that was part of an invoked constellation is spent until your next turn; a constellation containing any spent card cannot be invoked. Cards played this turn can be invoked this turn.
+  - Invoke each constellation at most once per turn. A card that was part of an invoked constellation is spent until your next turn; a constellation containing any spent card cannot be invoked. Cards played this turn can be invoked this turn. Only one path a turn may be a single card.
+  - Resonance: the last card of a path of 4 or more cards resolves a second time, except effects that harm the enemy.
 - Reversed (OPEN): the card is rotated 180°, so its ports swap north↔south and east↔west. It uses its reversed effect if it has one, otherwise its normal effect.
 - Invoke resolution (OPEN): default is every card on the path resolves in order from start to end. Alternative: only the end card resolves, and path cards contribute passive boosts.
 - Path length (OPEN): default is power = maximum number of jumps, so a constellation with 0 power can still activate a single card. Alternative: power = maximum number of cards.
@@ -48,8 +50,8 @@ Vocabulary: **spread** (your board), **mat** (the grid it sits on), **constellat
 ## Card and effect design rules
 
 - Lesser effect text ≤ 60 characters. Major ≤ 140. Great Work ≤ 120. Enforced by a test over the card pool.
-- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …", "Ends a path of N+: …" or "Leap N+: …". "Your cards" / "enemy cards" mean the cards on your / your opponent's mat; a card that names neither face can target either. Great Work text is generated from its goal, so the numbers cannot drift.
-- Effects are built from a small set of typed primitives, so the UI can colour code and preview them: draw, search by tag, move (or slide), swap, rotate, flip, destroy, return to hand, ward, extra play, play onto the enemy mat, extend path, discard, mark. At most one counter type exists in the whole game.
+- Clarity comes from a small, fixed keyword vocabulary, not longer text. Every keyword is defined once in `GLOSSARY` (`packages/game/src/glossary.ts`), which the client shows in how-to-play and the card inspector; a test checks every keyword used on a card is defined. Condition phrasing is always "2nd+ on the path: …", "Ends a path of N+: …", "Leap N+: …" or "Behind: …"; "When destroyed: …" is the one thing a card does off the path. "Your cards" / "enemy cards" mean the cards on your / your opponent's mat; a card that names neither face can target either. Great Work text is generated from its goal, so the numbers cannot drift.
+- Effects are built from a small set of typed primitives, so the UI can colour code and preview them: draw, search by tag, move (or slide), swap, rotate, flip, destroy, return to hand, ward, extra play, play onto the enemy mat, extend path, discard, take back from the void, repeat the card before, mark. At most one counter type exists in the whole game.
 - Each effect has a `kind` for colour coding: `gain` (draw, search, extra play), `shape` (move, swap, rotate, flip own), `harm` (destroy, discard, disrupt opponent), `guard` (ward, protect), `mark` (counters).
 - Suits (4, invented, not tarot): Ember, Tide, Root, Veil. A name's suit variants share the base effect and differ in ports, power, or a small twist.
 - Great Works should pull decks in different directions (one wide constellation, one long path, many small constellations, tag concentration, attrition, ...), be achievable in roughly 10–16 turns per player against a reasonable opponent, and be disruptable.
@@ -89,3 +91,45 @@ The mat grew from 5×3 to 8×4 and was unused: 8 of 32 cells filled, links betwe
 - Card changes: Shroud (root) and Shroud (tide) flip on 3rd+; The Salt Saint wards one card, on 2nd+; Threshold (veil) power 1; Undertow (tide) NS, draws, and moves on 2nd+; Wick (tide) shorter text; The Ninefold Gate gated on 2nd+ with ports N S; The Thousand Eyes 3rd+; Tidecall (veil) reversed returns an enemy card, then flips itself face down (a bounce every turn locked the opponent out); a card planted face down on your mat is an enemy card to your effects, and you may play a card over it (it goes to its owner's void); Dowsing Rod (tide) ES; Lodestone +3.
 - The heuristic bot breaks ties with its seed (it used to open at a1 every game), values row, column, zone and leap effects by where the card sits, and holds an unused enemy-mat play as worth more while the opponent has a link to cut.
 
+
+## The step-up pass (2026-12-23)
+
+Hand play had found a fast, lonely game: wins on a player's own turn 4 to 6, half the invokes a single card, hands of ten or more dead cards, and removal that either never came or locked a player out. This pass made long paths the signature move, made harm a trade, and gave the player who is behind a way back.
+
+New rules (the ones with a name in brackets are `RulesConfig` options):
+
+- One path a turn may be a single card (`soloInvokes`). Resonance: the last card of a path of 4+ resolves twice, harm excepted (`resonance`).
+- Redraw your opening hand once (`mulligan`).
+- The offering (`offering`): two hand cards go under your deck for one more play, once a turn, only while the opponent has 2+ more face-up cards. Open to everyone, it was taken on 68% of turns and simply doubled the game's speed (median 8 turns). As a rule for whoever is behind it slows the leader, raises the loser's progress and evens out the first seat.
+- Effects bring no cards into a hand of 8 (`handLimit`). Hands used to outgrow a turn's single play and stop mattering.
+- The victim of a discard chooses the card. Skip the rest of a path's choices in one go.
+- The Unbroken Horizon asks for every column a narrower mat has, so it can be won on all of them.
+
+Card principles this pass settled:
+
+- Harm is a trade. A card that flips or destroys a face-up enemy card turns itself face down as well, so doing it again costs a play. A free flip every turn cancels the other player's one play and is a lock, whoever holds it; hand play showed this from both sides. Only a 5th+ position repeats for free.
+- An extra play is a loan. Threshold, Far Lantern (veil), The Ferryman and The Ninefold Gate all turn themselves face down.
+- Enemy cards mostly slide instead of moving anywhere. A slide can be read off the board beforehand, and often leaves the link standing. The Tidemother still moves freely, once per reload.
+- Discards never repeat off a short path: they emptied hands faster than a turn's draw could fill them.
+- Power follows ports: 0 on four, mostly 1 on two or three, up to 2 on a dead end. A wide web needs bright dead ends hung on it before one path can walk it.
+- Echo (Lodestone) repeats the card before it. Recovery (Driftwood, The Ferryman) keeps the void from being final. "Behind:" (Empty Chair) and "When destroyed:" (Cinder Vow) answer being hit.
+- `extendPath` lives on Plumb Line (tide): invoke it alone, then take the longer walk elsewhere.
+
+Bots are now three levels (see `packages/game/README.md`). All numbers come from Sharp against itself.
+
+| | Before | After |
+| --- | --- | --- |
+| Win rate by deck | 40 to 59% | 43 to 55% |
+| Median turns per player (p10, p90) | 10 (7, 17) | 11 (9, 15) |
+| Fastest win | turn 4 by hand | turn 7 |
+| Turn-cap draws | 3% | 0.2% |
+| First player wins | 53% | 50% |
+| Loser's progress at the end | 51% | 73% |
+| Cards per path | 2.10 | 3.14 |
+| Single-card paths | about half | 18% |
+
+Before: 448 games with the old greedy bot. After: 2,688 games with Sharp, whose first version already beat that bot 99 to 13 in mirrored games.
+
+Targets: Grand Orrery 11 cards, Choir of Lamps 6 constellations of 2+, Moonwell 10 Moon cards, Unmaking 10 in the opposing void, Pilgrim's Road a path of 10, Sealed Vault 23 sigils, Unbroken Horizon 10 cards over all 8 columns, Four Winds all 4 corners in a constellation of 10+.
+
+Still open: the head-to-head table is lumpier than the totals (Horizon beats Choir 72%, Choir beats The Unmaking 76%). The Sealed Vault fills each new card within a turn or two, so it feels faster than its win rate says.

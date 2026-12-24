@@ -77,6 +77,13 @@ export type Link = {
   readonly port: Port;
 };
 
+/** A star of light where a link meets a port: four long points, four short, 10 across the long ones' half. */
+export const STAR = `${Array.from({ length: 16 }, (_, i) => {
+  const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+  const r = i % 2 ? 3.3 : i % 4 ? 5.4 : 10;
+  return `${i ? "L" : "M"}${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`;
+}).join("")}Z`;
+
 /** Every link on a mat, once. */
 export const linksOf = (board: Board, mat: Seat): ReadonlyArray<Link> => {
   const seen = new Set<string>();
@@ -90,16 +97,17 @@ export const linksOf = (board: Board, mat: Seat): ReadonlyArray<Link> => {
 };
 
 /**
- * How many steps each link is from the first card of its constellation, and which way light runs
- * along it, so one pulse can be seen to travel out through the whole figure.
+ * How many steps each link is from the first card of its constellation (or from `start`, where it
+ * holds it), and which way light runs along it, so one pulse can be seen to travel out through the
+ * whole figure.
  */
-export const flow = (groups: ReadonlyArray<Group>, links: ReadonlyArray<Link>) => {
+export const flow = (groups: ReadonlyArray<Group>, links: ReadonlyArray<Link>, start?: CardId) => {
   const next = new Map<CardId, Link[]>();
   for (const l of links)
     for (const id of [l.from, l.to]) next.set(id, [...(next.get(id) ?? []), l]);
   const out = new Map<string, { readonly depth: number; readonly back: boolean }>();
   for (const g of groups) {
-    let edge: CardId[] = [g.cards[0]!];
+    let edge: CardId[] = [start !== undefined && g.cards.includes(start) ? start : g.cards[0]!];
     const seen = new Set(edge);
     for (let depth = 0; edge.length > 0; depth++) {
       const then: CardId[] = [];

@@ -41,6 +41,8 @@ export interface GameSession {
    * return a promise that settles once it has shown the batch: a bot waits for it before moving on.
    */
   subscribe(fn: (batch: Batch) => Promise<void> | void): () => void;
+  /** Whoever watches is in a hurry: a bot that takes its time takes less of it. */
+  hurry?(on: boolean): void;
   /** Start a fresh game with the same setup, once the current one is over. */
   rematch(): void;
   /** You asked for a rematch and are waiting on the other player. */

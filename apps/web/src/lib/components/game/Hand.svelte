@@ -26,7 +26,6 @@
     scale,
     lift = 0,
     detail = "medium",
-    ongrow,
   }: {
     table: Table;
     look: LookConfig;
@@ -37,8 +36,6 @@
     /** How far the hand has come up from its place: over bare cloth, or to be chosen from. */
     lift?: number;
     detail?: "tiny" | "medium";
-    /** A card is being read (or no longer is). */
-    ongrow?: (def: string | null) => void;
   } = $props();
 
   let cardW = $derived(box.cardW);
@@ -113,6 +110,12 @@
     }, 40);
   };
 
+  const stopReading = () => {
+    clear();
+    grown = null;
+    words = false;
+  };
+
   let reading = $derived.by(() => {
     if (!grown || drag?.on) return null;
     const i = hand.findIndex((h) => h.id === grown);
@@ -122,14 +125,14 @@
     const w = box.grownW;
     const tall = w * ratio;
     const mid = start + i * gap + cardW / 2;
-    const x = Math.max(8 - box.x, Math.min(W - box.x - w - 8, mid - w / 2));
+    // Between the dock and the buttons, so neither is ever covered.
+    const x = Math.max(0, Math.min(box.w - w, mid - w / 2));
     // Its foot stands on the edge of the window, wherever the hand itself has come up to.
     const foot = cardH - box.tuck + lift - 5;
     const f = fan(i);
-    const right = x + w + 10 + 208 <= W - box.x - 6;
+    const right = x + w + 10 + 208 <= box.w;
     return { id: h.id, def, x, y: foot - tall, w, tall, from: { x: mid - (x + w / 2), y: cardH + f.drop - foot, k: cardW / w, rot: f.rot }, slips: right ? x + w + 10 : x - 10 - 208 };
   });
-  $effect(() => ongrow?.(reading?.def.id ?? null));
 
   const rise = (_: Element, from: { x: number; y: number; k: number; rot: number }) => ({
     duration: settings.reduced ? 0 : 170,
@@ -179,10 +182,10 @@
 
   /** A click, a tap or a key on a card, whatever the hand is being used for. */
   const choose = (id: CardId, def: string, touch = false) => {
-    if (losing) return table.handPrompt.has(id) ? table.act({ type: "pickCard", card: id }) : undefined;
-    if (offering) return table.offerCard(id);
     // A finger has no hover: the second tap on a card, or a tap on one you cannot play, reads it.
-    if (touch && (selected(id) || !table.playable.has(id))) return table.pin(inspectOf(def, selected(id)));
+    if (touch && !losing && !offering && (selected(id) || !table.playable.has(id))) return table.pin(inspectOf(def, selected(id)));
+    // Taken up: the reading is over, and the mat is what matters now.
+    stopReading();
     return table.selectHand(id);
   };
 
@@ -224,9 +227,7 @@
     if (on && !drag.on) {
       if (press) clearTimeout(press);
       if (!selected(drag.card)) table.selectHand(drag.card);
-      clear();
-      grown = null;
-      words = false;
+      stopReading();
       last = { x: e.clientX, t: e.timeStamp };
     }
     drag = { ...drag, x: e.clientX, y: e.clientY, on };
@@ -244,7 +245,7 @@
     if (!d?.on) return choose(id, def, e.pointerType === "touch");
     table.hover = spotAt(e.clientX, e.clientY);
     const a = table.pendingPlay;
-    if (a) table.act(a);
+    if (a) table.act(a, { x: e.clientX, y: e.clientY });
   };
 
   /** Render outside the scaled table so fixed positioning follows the pointer. */
@@ -296,7 +297,7 @@
       style:width="{cardW}px"
       style:height="{cardH}px"
       style:transform={sel
-        ? `translate(${start + i * gap}px, ${-Math.min(30, 12 + box.tuck * 0.2)}px)`
+        ? `translate(${start + i * gap}px, ${box.tuck ? -Math.min(30, 12 + box.tuck * 0.2) : 2}px)`
         : `translate(${start + i * gap}px, ${f.drop + (on || !table.myTurn ? 0 : 9)}px) rotate(${f.rot}deg)`}
       style:z-index={sel ? 40 : i + 1}
       style:--late="{(i * 0.73) % 5}s"
@@ -340,9 +341,9 @@
           />
           {#if !(sel && placement === "down")}
             {@const ports = rose(def, sel && placement === "reversed")}
-            <span class={["tag", { thin, plain: !crowded }]} style:width={thin ? "26px" : crowded ? `${Math.max(40, gap - 4)}px` : null}>
+            <span class={["tag", { thin, plain: !crowded }]} style:--sc={def.suit ? SUIT_COLORS[def.suit] : "#e6c77e"} style:width={thin ? "26px" : crowded ? `${Math.max(40, gap - 4)}px` : null}>
               {#if crowded}
-                <span class="name" style:--sc={def.suit ? SUIT_COLORS[def.suit] : "#e6c77e"}>{def.name}</span>
+                <span class="name">{def.name}</span>
               {/if}
               {#if crowded || detail === "tiny" || box.tuck > 20}
                 <svg class="rose" viewBox="0 0 18 18" aria-hidden="true">
@@ -371,7 +372,7 @@
       </div>
       {#if words}
         <div class="slips" style:left="{reading.slips}px" style:top="{reading.y + 6}px">
-          <Keywords def={reading.def.id} {rules} />
+          <Keywords def={reading.def.id} {rules} height={reading.tall - 12} />
         </div>
       {/if}
     {/key}
@@ -516,6 +517,17 @@
     border-radius: inherit;
     background: linear-gradient(#0d0918f0 0 58%, #0d091800);
   }
+  /* A narrow strip is the spine of a book: its suit's own cloth, lettered up the side. */
+  .tag.thin::before {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--sc) 20%, #0d0918),
+      color-mix(in srgb, var(--sc) 34%, #120c20) 60%,
+      color-mix(in srgb, var(--sc) 14%, #0d0918)
+    );
+    box-shadow: inset -1px 0 color-mix(in srgb, var(--sc) 60%, #0d0918);
+    mask: linear-gradient(#000 78%, #0000);
+  }
   .tag.plain {
     left: 5px;
     top: 58px;
@@ -527,7 +539,7 @@
     line-height: 0.98;
     font-weight: 700;
     text-align: left;
-    color: color-mix(in srgb, var(--sc) 22%, #fff6df);
+    color: color-mix(in srgb, var(--sc) 12%, #fffaf0);
     overflow-wrap: anywhere;
   }
   .thin {

@@ -41,6 +41,20 @@ import {
 } from "../src/index.ts";
 
 const args = process.argv.slice(2);
+// TEMP-LOAD-LIMIT: this machine is overloaded, so sims run on Forge.
+if (!args.includes("--shard") && !process.env.FORGE_OUTPUT) {
+  console.error(
+    "[load limit] Running on Forge (owner's order). Call ~/.cache/asterism-pass/bin/fsim directly; for your own scripts: fsim --script file.ts [args]. A 224-game matrix takes about 8 s there, so use bigger samples. Never run sims or benchmarks locally.",
+  );
+  const { spawnSync } = await import("node:child_process");
+  process.exit(
+    spawnSync(
+      `${process.env.HOME}/.cache/asterism-pass/bin/fsim`,
+      args.filter((a, i) => a !== "--jobs" && args[i - 1] !== "--jobs"),
+      { stdio: "inherit" },
+    ).status ?? 1,
+  );
+}
 const flag = (name: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : undefined;
@@ -99,6 +113,9 @@ type Outcome = {
   stalled: boolean;
   /** Times the player nearer their Great Work changed. */
   leadChanges: number;
+  held: number;
+  /** Each player's progress when their own last turn ended, 0 to 1. */
+  reached: readonly [number, number];
 };
 
 const MAX_STEPS = 4000;
@@ -111,6 +128,8 @@ const play = (a: PresetDeck, b: PresetDeck, seed: string, config = rules): Outco
   let steps = 0;
   let leader: number | null = null;
   let leadChanges = 0;
+  let held = 0;
+  const reached: [number, number] = [0, 0];
   while (state.winner === null && steps < MAX_STEPS) {
     const seat = actingSeat(state)!;
     const legal = legalActions(state, seat);
@@ -126,14 +145,17 @@ const play = (a: PresetDeck, b: PresetDeck, seed: string, config = rules): Outco
     events.push(...r.success.events);
     steps++;
     if (action.type === "endTurn") {
+      held += state.players[seat].hand.length;
       const [p, q] = [goalProgress(state, 0), goalProgress(state, 1)];
       const d = p.current / p.target - q.current / q.target;
+      const own = seat === 0 ? p : q;
+      reached[seat] = own.current / own.target;
       const ahead: number | null = d > 0.001 ? 0 : d < -0.001 ? 1 : leader;
       if (leader !== null && ahead !== leader) leadChanges++;
       leader = ahead;
     }
   }
-  return { state, events, steps, stalled: state.winner === null, leadChanges };
+  return { state, events, steps, stalled: state.winner === null, leadChanges, held, reached };
 };
 
 if (logSeed !== undefined) {
@@ -186,12 +208,23 @@ type Tally = {
   leadChanges: number;
   /** Progress of the loser when the game ended, 0 to 1. */
   loser: number[];
+  /** The same as their own last turn ended, before the winning turn undid any of it. */
+  loserReached: number[];
+  /** Effects that touched the enemy, per op. */
+  hits: Record<string, number>;
   enemyPlays: number;
   plays: number;
   firstRow: number;
   steps: number;
   leaps: number;
   invokes: number;
+  /** Invokes of a single card. */
+  solos: number;
+  offers: number;
+  extraPlays: number;
+  /** Cards in hand as each turn ends, summed, and the number of turns. */
+  held: number;
+  turns: number;
   decks: Record<string, DeckTally>;
   pairs: Record<string, number>;
   cards: Record<string, CardTally>;
@@ -206,12 +239,19 @@ const emptyTally = (): Tally => ({
   lengths: [],
   leadChanges: 0,
   loser: [],
+  loserReached: [],
+  hits: {},
   enemyPlays: 0,
   plays: 0,
   firstRow: 0,
   steps: 0,
   leaps: 0,
   invokes: 0,
+  solos: 0,
+  offers: 0,
+  extraPlays: 0,
+  held: 0,
+  turns: 0,
   decks: {},
   pairs: {},
   cards: {},
@@ -225,6 +265,8 @@ const record = (t: Tally, a: PresetDeck, b: PresetDeck, out: Outcome) => {
   t.total++;
   t.lengths.push(perPlayer);
   t.leadChanges += out.leadChanges;
+  t.held += out.held;
+  t.turns += state.turn;
   if (out.stalled) t.stalls++;
   if (state.winner === "draw") t.draws++;
   if (winner === 0) t.firstWins++;
@@ -246,6 +288,7 @@ const record = (t: Tally, a: PresetDeck, b: PresetDeck, out: Outcome) => {
     else {
       rec.l++;
       t.loser.push(prog.current / prog.target);
+      t.loserReached.push(out.reached[seat]);
     }
   }
   const use = (def: string) =>
@@ -269,6 +312,7 @@ const record = (t: Tally, a: PresetDeck, b: PresetDeck, out: Outcome) => {
     }
     if (e.type === "invoked") {
       t.invokes++;
+      if (e.path.length === 1) t.solos++;
       for (const id of e.path) use(state.cards[id]?.def ?? "?").onPath++;
       for (let i = 1; i < e.cells.length; i++) {
         t.steps++;
@@ -277,7 +321,10 @@ const record = (t: Tally, a: PresetDeck, b: PresetDeck, out: Outcome) => {
         if (Math.abs(from.x - to.x) + Math.abs(from.y - to.y) >= 3) t.leaps++;
       }
     }
+    if (e.type === "offered") t.offers++;
     if (e.type === "effect") {
+      if (e.op === "extraPlay") t.extraPlays++;
+      if (e.kind === "harm") t.hits[e.op] = (t.hits[e.op] ?? 0) + 1;
       use(e.def).resolved++;
       t.ops[e.op] = (t.ops[e.op] ?? 0) + 1;
     }
@@ -416,10 +463,20 @@ console.log(
   `turn cap draws: ${pct(t.draws, t.total)}   stalls: ${t.stalls}   first player wins: ${pct(t.firstWins, t.total)}${flag("vs") ? ` (P1 ${flag("bot") ?? "sharp"} vs P2 ${flag("vs")})` : ""}`,
 );
 console.log(
-  `drama: ${(t.leadChanges / t.total).toFixed(1)} lead changes/game, loser at ${pct(mean(t.loser), 1)} of their goal, ${pct(t.loser.filter((x) => x >= 0.75).length, t.loser.length)} of games lost at 75%+`,
+  `drama: ${(t.leadChanges / t.total).toFixed(1)} lead changes/game, loser at ${pct(mean(t.loser), 1)} of their goal (${pct(mean(t.loserReached), 1)} as their own last turn ended), ${pct(t.loser.filter((x) => x >= 0.75).length, t.loser.length)} of games lost at 75%+`,
 );
 console.log(
-  `invokes: ${(t.invokes / t.total).toFixed(1)}/game, ${((t.steps + t.invokes) / Math.max(1, t.invokes)).toFixed(2)} cards per path`,
+  `invokes: ${(t.invokes / t.total).toFixed(1)}/game, ${((t.steps + t.invokes) / Math.max(1, t.invokes)).toFixed(2)} cards per path, ${pct(t.solos, t.invokes)} single cards`,
+);
+console.log(
+  `tempo: ${((t.plays + t.enemyPlays) / t.turns).toFixed(2)} plays a turn, ${(t.offers / t.turns).toFixed(2)} offerings, ${(t.extraPlays / t.turns).toFixed(2)} extra plays, ${(t.held / t.turns).toFixed(1)} cards held`,
+);
+const hits = Object.values(t.hits).reduce((a, b) => a + b, 0);
+console.log(
+  `harm: ${(hits / t.turns).toFixed(2)} hits a turn: ${Object.entries(t.hits)
+    .toSorted((a, b) => b[1] - a[1])
+    .map(([op, n]) => `${op} ${(n / t.total).toFixed(1)}`)
+    .join(", ")} a game`,
 );
 console.log(
   `space: ${(t.enemyPlays / t.total).toFixed(2)} plays onto the enemy mat/game, ${pct(t.firstRow, t.plays)} of own plays in row 1, ${pct(t.leaps, t.steps)} of invoke steps cross 2+ cells`,

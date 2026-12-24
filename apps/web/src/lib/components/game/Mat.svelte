@@ -27,6 +27,7 @@
   import { FOCUS, cardRings, castShadow, seedOf, sightLine } from "#lib/game/marks.ts";
   import { settings } from "#lib/game/settings.svelte.ts";
   import {
+    STAR,
     STAR_COLORS,
     brightness,
     flow,
@@ -108,7 +109,7 @@
     return id !== undefined && id !== null ? groupOf.get(id) ?? null : null;
   });
 
-  let isSpent = $derived((slot: Slot) => showSpent && slot.spent && table.settledSpent.has(slot.id));
+  let isSpent = $derived((slot: Slot) => showSpent && table.looksSpent(slot));
   let spentIds = $derived(new Set(slots.flatMap((s) => (isSpent(s.slot) ? [s.slot.id] : []))));
 
   let lines = $derived(
@@ -126,6 +127,22 @@
     }),
   );
   let links = $derived(lines.filter((l) => l.state === "link" || l.state === "new"));
+
+  /** The light each constellation throws on the cloth along its links. */
+  let auras = $derived.by(() => {
+    const at = (id: CardId | null) => {
+      const c = id === null ? undefined : (where.get(id) ?? (ghost ? table.pendingPlay?.cell : undefined));
+      return c ? cellCenter(geo, c) : null;
+    };
+    const paths = new Map<number, { d: string; spent: boolean }>();
+    for (const l of links) {
+      const [a, b] = [at(l.from), at(l.to)];
+      if (l.group === null || !a || !b) continue;
+      const p = paths.get(l.group);
+      paths.set(l.group, { d: `${p?.d ?? ""}M${a.x} ${a.y}L${b.x} ${b.y}`, spent: l.spent });
+    }
+    return [...paths].map(([i, p]) => ({ i, ...p, color: colorAt(i), bright: brightness(groups[i]!.cards.length) }));
+  });
 
   /** Light runs through what can still be invoked, from its first card outwards. */
   let running = $derived.by(() => {
@@ -280,30 +297,39 @@
       return a && b ? [{ a: cellCenter(geo, a), b: cellCenter(geo, b) }] : [];
     });
 
-  /** The path being built or, while an invoke plays or waits on a choice, the one being walked. */
+  /** The path an invoke is walking, while it plays or waits on a choice. */
   let walked = $derived.by(() => {
     const p = table.fxPath;
     return p?.length && p.every((id) => where.has(id)) ? p : null;
   });
   let tracing = $derived(table.mode.t === "invoke" && !table.animating);
+  /** The links an invoke runs along. The others step back while it does. */
+  let along = $derived(walked && !tracing ? new Set(walked.slice(1).map((id, i) => pairKey(walked[i]!, id))) : null);
+  /** The path being built. */
   let path = $derived.by(() => {
-    const p = tracing && mine ? table.shownPath : walked;
-    if (!p) return [];
+    if (!tracing || !mine) return [];
+    const p = table.shownPath;
     return segsOf(p).map((s, i) => sightLine(`path:${p[i]}>${p[i + 1]}`, s.a.x, s.a.y, s.b.x, s.b.y));
   });
   /** How far along the path the focus has come. */
   let reached = $derived(walked && table.focus ? walked.indexOf(table.focus) : -1);
   let trail = $derived.by(() => {
     if (!walked || tracing || reached < 1) return [];
-    return segsOf(walked.slice(0, reached + 1)).map((s, i) => {
-      const key = `${walked![i]}>${walked![i + 1]}`;
+    const linked = new Set(links.map((l) => l.key));
+    return segsOf(walked.slice(0, reached + 1)).flatMap((s, i) => {
+      const [a, b] = [walked![i]!, walked![i + 1]!];
+      const key = `${a}>${b}`;
+      // An effect can carry a card of the path away: the light does not follow it across the mat.
+      if (!linked.has(pairKey(a, b))) return [];
       // Drawn along x from the card it leaves, then turned into place, so it can be drawn in by scaling.
-      return {
-        key,
-        a: s.a,
-        turn: (Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x) * 180) / Math.PI,
-        ...sightLine(`trail:${key}`, 0, 0, Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), 0, 0.6),
-      };
+      return [
+        {
+          key,
+          a: s.a,
+          turn: (Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x) * 180) / Math.PI,
+          ...sightLine(`trail:${key}`, 0, 0, Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), 0, 0.6),
+        },
+      ];
     });
   });
 
@@ -325,6 +351,12 @@
     }
     const at = walked?.indexOf(id) ?? -1;
     return at < 0 ? null : { n: at + 1, pending: false, done: at <= reached, ahead: at > reached };
+  };
+
+  /** Whether a path number sits on this port of a card: the number is what matters then. */
+  const covered = (id: CardId | null, p: { readonly y: number }) => {
+    const c = id === null ? undefined : where.get(id);
+    return !!id && !!c && stepOf(id) !== null && Math.abs(p.y - cellBox(geo, c).y - (flipped ? geo.h : 0)) < 1;
   };
 
   // ---------------------------------------------------------------------------
@@ -359,7 +391,8 @@
         (m.t === "invoke" && g !== focusGroup),
       // Not part of what is going on: a shade back, still easy to read.
       hush:
-        (table.animating && walked !== null && !walked.includes(id) && !table.hits.has(id)) ||
+        // The opponent thinking over a choice is still the same invoke.
+        ((table.animating || !table.myTurn) && walked !== null && !walked.includes(id) && !table.hits.has(id)) ||
         (m.t === "idle" && !p && !table.animating && focusGroup !== null && g !== focusGroup && mine),
       picked: view.resolving?.picked === id,
       hit: table.hits.has(id),
@@ -378,7 +411,10 @@
   const show = (m: Moment extends infer M ? (M extends Moment ? Omit<M, "id"> : never) : never) => {
     if (settings.pace === 0) return;
     const id = ++ids;
-    moments = [...moments, { ...m, id } as Moment];
+    // A card says one thing at a time in each place: its newest word takes over from the last.
+    const said = (x: Moment) =>
+      m.t === "label" && x.t === "label" && x.below === m.below && x.at.x === m.at.x && x.at.y === m.at.y;
+    moments = [...moments.filter((x) => !said(x)), { ...m, id } as Moment];
     setTimeout(() => (moments = moments.filter((x) => x.id !== id)), m.wait + m.ms * 2 + 120);
   };
 
@@ -413,7 +449,7 @@
   ];
 
   /** What the cues of this tick said about cards the next board has moved, added or lost. */
-  const told = { landed: new Set<CardId>(), gone: new Set<CardId>(), move: 0, by: 0 };
+  const told = { landed: new Set<CardId>(), gone: new Set<CardId>(), move: 0, turn: 0 };
   /** The board the mat last drew: what moved, arrived or linked is what differs from it. */
   let was: { cells: Map<CardId, Cell>; links: Map<string, Seg & { color: string | null }>; geo: Geo; game: number } | null = null;
 
@@ -447,7 +483,7 @@
 
       const travel = moved.length ? (told.move || 460 * pace) : 0;
       const drop = fresh.some((id) => !told.landed.has(id)) ? 200 * pace : 0;
-      const wait = Math.max(travel * 0.86, drop) + 40 * pace;
+      const wait = Math.max(travel * 0.86, drop, told.turn * 0.92) + 40 * pace;
       const stirred = new Set([...moved.map(([id]) => id), ...fresh]);
       let nth = 0;
       for (const l of list) {
@@ -460,6 +496,18 @@
         setTimeout(() => born.delete(l.key), later + 900 * pace);
         const seg = from === l.from ? { a: line.a, b: line.b } : { a: line.b, b: line.a };
         show({ t: "strike", seg, color: line.color ?? STAR_COLORS[0], k: brightness(groups[groupOf.get(l.from) ?? 0]?.cards.length ?? 2), wait: later, ms: 900 * pace });
+      }
+      // What was already there takes the new light and passes it on, link by link, from the card that brought it.
+      const spark = fresh[0] ?? moved[0]?.[0];
+      if (nth > 0 && spark !== undefined && !reduced) {
+        const order = flow(groups, list, spark);
+        const segs = list.flatMap((l) => {
+          const [line, f] = [next.get(l.key), order.get(l.key)];
+          if (!line || !f || !before.links.has(l.key) || groupOf.get(l.from) !== groupOf.get(spark)) return [];
+          return [{ ...(f.back ? { a: line.b, b: line.a } : { a: line.a, b: line.b }), depth: f.depth }];
+        });
+        const color = colorAt(groupOf.get(spark)) ?? STAR_COLORS[0];
+        if (segs.length) show({ t: "wave", segs, color, wait: wait + 150 * pace, ms: (400 + 70 * segs.length) * pace, step: 70 * pace });
       }
       for (const [key, seg] of before.links)
         if (!next.has(key)) show({ t: "snap", seg, color: seg.color ?? "#efe6d2", wait: 0, ms: 220 * pace });
@@ -474,6 +522,7 @@
       arriving = { fresh: fresh.map((id) => ({ id, landed: landed.has(id) })), moved: moved.map(([id, c]) => ({ id, from: before.cells.get(id)!, to: c })), travel };
       told.landed.clear();
       told.move = 0;
+      told.turn = 0;
     });
   });
 
@@ -568,6 +617,11 @@
       case "move":
         told.move = cue.ms;
         return;
+      case "flip":
+      case "rotate":
+        // Its new links wait until it lies flat again.
+        told.turn = cue.ms;
+        return;
       case "flight":
         if (cue.from.at === "cell" && cue.from.mat === mat) told.gone.add(cue.card);
         return;
@@ -586,7 +640,7 @@
       }
       case "step": {
         if (!where.has(cue.card) || cue.ms === 0) return;
-        const seg = walked && cue.index > 0 ? segsOf(walked.slice(cue.index - 1, cue.index + 1))[0] : undefined;
+        const seg = walked && cue.index > 0 && links.some((l) => l.key === pairKey(walked[cue.index - 1]!, cue.card)) ? segsOf(walked.slice(cue.index - 1, cue.index + 1))[0] : undefined;
         if (seg) show({ t: "surge", seg, wait: 0, ms: 420 * pace });
         // The focus steps on: the card gives under it.
         stir(cue.card, [{ transform: "none" }, { transform: "translateY(-3px) scale(1.04)", offset: 0.4 }, { transform: "none" }], 240 * pace);
@@ -641,6 +695,7 @@
         if (!at || cue.ms === 0) return;
         if (!cue.broke) return void faces[cue.card]?.shine(300, 300);
         show({ t: "wardbreak", at, wait: 0, ms: 560 * pace });
+        show({ t: "label", at, below: where.get(cue.card)?.y === (flipped ? config.rows - 1 : 0), kind: "guard", color: KIND_COLOR.guard, text: "Ward broke", k: 0.9, wait: 120 * pace, ms: 860 * pace });
         stir(cue.card, [{ transform: "none" }, { transform: "scale(0.965)", offset: 0.2 }, { transform: "scale(1.03)", offset: 0.5 }, { transform: "none" }], 360 * pace);
         return;
       }
@@ -649,8 +704,12 @@
         const cell = where.get(cue.card);
         if (!at || !cell || cue.ms === 0) return;
         const color = colorAt(groupOf.get(cue.card)) ?? STAR_COLORS[0];
+        const back = segsOf(cue.path).toReversed();
+        if (!reduced && back.length)
+          show({ t: "wave", segs: back.map((s, i) => ({ a: s.b, b: s.a, depth: i })), color, wait: 0, ms: cue.ms * 1.5, step: 55 * pace });
         show({ t: "resonance", at, segs: segsOf(cue.path), color, wait: 0, ms: cue.ms * 1.5 });
-        show({ t: "label", at, below: cell.y === (flipped ? config.rows - 1 : 0), kind: null, color, text: "Resonance", k: 1.12, wait: 0, ms: 1100 * pace });
+        // Said under the card: what it does again is said over it.
+        show({ t: "label", at, below: cell.y !== (flipped ? config.rows - 1 : 0), kind: null, color, text: "Resonance", k: 1.12, wait: 0, ms: 1100 * pace });
         // The strings carry it back through every card they pass, last to first.
         cue.path.toReversed().forEach((id, i) => {
           faces[id]?.shine(i * 55, 380);
@@ -665,7 +724,7 @@
         if (!from || !to || !cell || cue.ms === 0) return;
         const def = slots.find((s) => s.slot.id === cue.of)?.slot.def;
         show({ t: "echo", from, to, def: def ? getCard(def) : null, wait: 0, ms: Math.max(cue.ms, 260 * pace) });
-        show({ t: "label", at: to, below: cell.y === (flipped ? config.rows - 1 : 0), kind: null, color: "#e6dcff", text: "Echo", k: 1, wait: 180 * pace, ms: 760 * pace });
+        show({ t: "label", at: to, below: cell.y !== (flipped ? config.rows - 1 : 0), kind: null, color: "#e6dcff", text: "Echo", k: 1, wait: 180 * pace, ms: 760 * pace });
         return;
       }
       case "refuse":
@@ -674,9 +733,14 @@
         return;
       case "victory": {
         const held = cue.cards.filter((id) => where.has(id));
-        const gap = Math.min(90, (cue.ms * 0.6) / Math.max(1, held.length));
+        const gap = Math.min(90 * pace, (cue.ms * 0.6) / Math.max(1, held.length));
         glory = held.length || cue.seat !== null ? { order: new Map(held.map((id, i) => [id, i])), gap } : null;
-        held.forEach((id, i) => faces[id]?.shine(i * gap, 420));
+        held.forEach((id, i) => faces[id]?.shine((i * gap) / (pace || 1), 420));
+        // Once the last has caught, the whole figure answers together.
+        const lit = new Set(held);
+        const segs = links.flatMap((l) => (lit.has(l.from) && l.to && lit.has(l.to) ? [{ a: l.a, b: l.b, depth: 0 }] : []));
+        if (segs.length && !reduced && cue.ms > 0)
+          show({ t: "wave", segs, color: "#ffc65c", wait: held.length * gap + 180 * pace, ms: 900 * pace, step: 110 * pace });
         return;
       }
       default:
@@ -781,7 +845,15 @@
     </div>
   {/each}
 
+  <!-- When the game is won everything but the winning figure goes dark. -->
+  <div class={["pall", { on: glory }]}></div>
+
   <svg class="lines" width={geo.width} height={geo.height} aria-hidden="true" bind:this={linesEl}>
+    {#each auras as f (f.i)}
+      <g class={["aura", { spent: f.spent, dark: glory }]} style:--c={f.color} style:--g={f.bright}>
+        {#each [0.72, 0.58, 0.46, 0.34, 0.24] as k (k)}<path d={f.d} stroke-width={geo.w * k} />{/each}
+      </g>
+    {/each}
     {#each sights as s (s.port)}
       <line x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} class={["sight", { met: s.met }]} />
     {/each}
@@ -798,6 +870,7 @@
             back: b && b.from !== l.from,
             glory: !Number.isNaN(place),
             dark: glory && Number.isNaN(place),
+            aside: along && l.state === "link" && !along.has(l.key),
           },
         ]}
         style:--c={l.color}
@@ -824,13 +897,13 @@
       </g>
     {/each}
     {#each walls as w (w.key)}
-      <g class={["wall", { lit: w.lit }]}>
+      <g class={["wall", { lit: w.lit, dark: glory }]}>
         <path d={w.d} class="case" />
         <path d={w.d} class="ink" />
       </g>
     {/each}
     {#if path.length > 0}
-      <g class={["path", { past: !tracing }]}>
+      <g class="path">
         {#each path as seg, i (i)}
           <path d={seg.d} class="case" />
           <path d={seg.d} class="ink" />
@@ -923,9 +996,10 @@
       {@const b = born.get(l.key)}
       <g class={[l.state, { spent: l.spent, born: b, dark: glory && !(glory.order.has(l.from) && l.to && glory.order.has(l.to)) }]} style:--c={l.color} style:--g={l.bright} style:--wait="{b?.wait ?? 0}ms">
         {#each [l.a, l.b] as p, i (i)}
-          <circle cx={p.x} cy={p.y} r={5.6 * unit} class="socket" />
-          <circle cx={p.x} cy={p.y} r={4.3 * unit} class="plug" />
-          <circle cx={p.x} cy={p.y} r={1.9 * unit} class="pin" />
+          <g class={{ covered: covered(i ? l.to : l.from, p) }} transform="translate({p.x} {p.y}) scale({unit * (l.spent ? 0.74 : 0.9 + 0.3 * l.bright)})">
+            <path d={STAR} class="plug" />
+            <circle r="2.3" class="pin" />
+          </g>
         {/each}
       </g>
     {/each}
@@ -959,7 +1033,7 @@
   {#each badges as g (g.i)}
     <span
       class={["badge", { spent: g.spent, lit: focusGroup === g.i }]}
-      style:left="{g.x - 10}px"
+      style:left="{g.x - 9}px"
       style:top="{g.y - 10}px"
       style:--c={g.color}
       title="{cap(terms.constellation)} of {g.size}, power {g.power}"
@@ -1065,13 +1139,13 @@
   .cell.ask {
     border: 2px solid var(--ask);
     border-image: none;
-    background: color-mix(in srgb, var(--ask) 20%, transparent);
+    background: color-mix(in srgb, var(--ask) 7%, transparent);
     box-shadow:
       0 0 10px color-mix(in srgb, var(--ask) 50%, transparent),
-      inset 0 0 18px color-mix(in srgb, var(--ask) 34%, transparent);
+      inset 0 0 16px color-mix(in srgb, var(--ask) 26%, transparent);
   }
   .cell.ask.hovered {
-    background: color-mix(in srgb, var(--ask) 42%, transparent);
+    background: color-mix(in srgb, var(--ask) 30%, transparent);
   }
   .gains {
     position: absolute;
@@ -1090,6 +1164,18 @@
     box-shadow:
       0 0 0 1.5px #0a1230,
       0 0 7px 1px #4dabf7;
+  }
+
+  .pall {
+    position: absolute;
+    inset: -7px;
+    background: radial-gradient(70% 90% at 50% 45%, #04031270, #040312d0);
+    opacity: 0;
+    transition: opacity 420ms;
+    pointer-events: none;
+  }
+  .pall.on {
+    opacity: 1;
   }
 
   /* ------------------------------------------------------------------ light */
@@ -1162,20 +1248,37 @@
     stroke-width: calc(3.2px * var(--u));
     opacity: 0.66;
   }
-  .plugs .socket {
-    fill: #05040c;
+  /* Over every card, the raised ones of a winning figure included. */
+  .plugs {
+    z-index: 5;
   }
   .plugs .plug {
-    fill: var(--c);
+    fill: color-mix(in srgb, var(--c), #fff 22%);
+    stroke: #05040c;
+    stroke-width: 2.6;
+    stroke-linejoin: round;
+    paint-order: stroke fill;
   }
   .plugs .pin {
     fill: #fff;
+  }
+  .plugs .covered {
+    opacity: 0;
   }
   .plugs .spent .pin {
     opacity: 0;
   }
   .plugs .spent .plug {
-    opacity: 0.8;
+    fill: color-mix(in srgb, var(--c), #0a0a20 22%);
+  }
+  /* Laid in wide and thin a few times over: soft at its edge without a filter to redraw. */
+  .aura path {
+    stroke: var(--c);
+    opacity: calc(0.05 + 0.045 * var(--g));
+    transition: opacity 500ms;
+  }
+  .aura.spent path {
+    opacity: 0.016;
   }
   /* Just made: it runs out from the card that made it, on the heels of the match. */
   .lines:not(.plugs) .born path {
@@ -1204,7 +1307,7 @@
     }
   }
   .plugs .born {
-    animation: plug calc(200ms * var(--pace)) ease-out calc(var(--wait) + 100ms) both;
+    animation: plug calc(200ms * var(--pace)) ease-out calc(var(--wait) + 100ms * var(--pace)) both;
   }
   @keyframes plug {
     from {
@@ -1273,15 +1376,20 @@
   /* The figure that won: its links turn gold one after another and stay lit. */
   .link.glory .glow {
     stroke: #ffc65c;
-    animation: glory-glow 420ms ease-out var(--wait) both;
+    animation: glory-glow calc(420ms * var(--pace)) ease-out var(--wait) both;
+  }
+  .link.glory .hot {
+    animation: glory-hot calc(420ms * var(--pace)) ease-out var(--wait) both;
+  }
+  @keyframes glory-hot {
+    from {
+      opacity: 0;
+    }
   }
   .link.glory .core {
     stroke: #ffe9a8;
     opacity: 1;
-    animation: glory-core 420ms ease-out var(--wait) both;
-  }
-  .link.glory .hot {
-    opacity: 1;
+    animation: glory-core calc(420ms * var(--pace)) ease-out var(--wait) both;
   }
   @keyframes glory-glow {
     from {
@@ -1293,8 +1401,8 @@
       stroke-width: 26px;
     }
     to {
-      opacity: 0.8;
-      stroke-width: 18px;
+      opacity: 0.55;
+      stroke-width: 19px;
     }
   }
   @keyframes glory-core {
@@ -1311,7 +1419,10 @@
     }
   }
   .dark {
-    opacity: 0.22;
+    opacity: 0.14;
+  }
+  .aside {
+    opacity: 0.45;
   }
 
   /* Tracing: a line from the end of the path to the pointer. */
@@ -1421,9 +1532,6 @@
     stroke-width: 1.8;
     opacity: 0.9;
   }
-  .path.past {
-    opacity: 0.4;
-  }
   .trail {
     transform-box: fill-box;
     transform-origin: 0 50%;
@@ -1465,7 +1573,7 @@
     will-change: opacity;
   }
   .card.starry {
-    --tint: color-mix(in srgb, var(--c) calc(26% + 34% * var(--g)), transparent);
+    --tint: color-mix(in srgb, var(--c) calc(30% + 34% * var(--g)), transparent);
     box-shadow:
       0 7px 12px -1px #04030cb8,
       0 0 calc(9px + 15px * var(--g)) calc(1px + 2px * var(--g)) var(--tint);
@@ -1502,6 +1610,10 @@
     pointer-events: none;
     z-index: 1;
   }
+  /* A ring lies on the cloth: it waits for a card that is going over. */
+  .card:has(:global(.turner.flip)) .body::before {
+    opacity: 0;
+  }
   /* Set back by a dark glaze, never by letting the cloth show through it. */
   .body::after {
     content: "";
@@ -1522,6 +1634,10 @@
   }
   .card.dim {
     --tint: transparent;
+  }
+  /* What stands proud of a card goes back with it. */
+  .card.dim :global(:is(.ward, .rev, .sigils)) {
+    opacity: 0.4;
   }
   .card.ready {
     cursor: pointer;
@@ -1556,16 +1672,6 @@
   .card.spent .body {
     scale: 0.955;
     transition-duration: 260ms;
-  }
-  .card.spent .body::after {
-    background: transparent;
-    box-shadow:
-      inset 0 0 0 1.6px #e08a35b0,
-      inset 0 0 9px #d9702a80;
-    opacity: 1;
-  }
-  .card.spent:is(.hush, .dim) .body::after {
-    background: #07071c70;
   }
 
   .card.onpath,
@@ -1644,14 +1750,22 @@
     z-index: 4;
   }
   .card.glory .body {
-    animation: glory 520ms cubic-bezier(0.2, 0.9, 0.3, 1) var(--wait) both;
+    animation: glory calc(520ms * var(--pace)) cubic-bezier(0.2, 0.9, 0.3, 1) var(--wait) both;
   }
   .card.glory .body::before {
     background-image: var(--r-lift);
-    animation: glory-ring 520ms ease-out var(--wait) both;
+    animation: glory-ring calc(520ms * var(--pace)) ease-out var(--wait) both;
   }
   .card.glory .body::after {
-    opacity: 0;
+    animation: glory-lift calc(420ms * var(--pace)) ease-out var(--wait) both;
+  }
+  @keyframes glory-lift {
+    from {
+      opacity: 0.62;
+    }
+    to {
+      opacity: 0;
+    }
   }
   @keyframes glory {
     from {
@@ -1851,6 +1965,10 @@
   }
   .still .cell.invite::after {
     opacity: 1;
+  }
+  .still .lines:not(.plugs) .born path {
+    stroke-dasharray: none;
+    animation: none;
   }
   .still .card.glory .body {
     animation: none;

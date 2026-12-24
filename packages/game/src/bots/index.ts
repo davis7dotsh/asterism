@@ -11,22 +11,16 @@ export { TASTE, type Taste } from "./sense.ts";
 export const randomBot: Bot = (_view, legal, seed) => legal[randomInt(seed, legal.length)[0]]!;
 
 /** The strongest bot: plans whole turns and prices every threat. */
-const sharp = createPlanner(TASTE, { beam: 4, depth: 7, plays: 5, paths: 3 });
+const sharp = createPlanner(TASTE, { beam: 8, depth: 7, plays: 5, paths: 3 });
 
 /** A fair opponent: takes the best next step, sees one move at a time, is slow to interfere. */
-const steady = createPlanner(
-  { ...TASTE, threat: 0.5 },
-  { beam: 1, depth: 1, plays: 3, paths: 2 },
-);
+const steady = createPlanner({ ...TASTE, threat: 0.5 }, { beam: 1, depth: 1, plays: 3, paths: 2 });
 
-const builder = createPlanner(
-  { ...TASTE, threat: 0 },
-  { beam: 1, depth: 1, plays: 3, paths: 2 },
-);
+const builder = createPlanner({ ...TASTE, threat: 0 }, { beam: 1, depth: 1, plays: 3, paths: 2 });
 
 /**
  * For a first game: builds its own Great Work and never harms yours. It invokes once a turn, along
- * two cards at most, and never makes an offering.
+ * two cards at most, never makes an offering, and puts every other card down without much thought.
  */
 const gentle: Bot = (view, legal, seed) => {
   const invoked = view.players[view.seat].constellations.some((c) => c.spent);
@@ -42,6 +36,9 @@ const gentle: Bot = (view, legal, seed) => {
           )
         : true,
   );
+  const plays = kept.filter((a) => a.type === "play" && a.placement === "upright");
+  const [coin, rng] = randomInt(seed, 2);
+  if (plays.length > 0 && coin === 0) return plays[randomInt(rng, plays.length)[0]]!;
   return builder(view, kept, seed);
 };
 

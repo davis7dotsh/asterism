@@ -33,6 +33,12 @@ const lanternGlass = `M${lx - 3.6} ${ly - 4.2}H${lx + 3.6}L${lx + 2.8} ${ly + 3.
 const lanternCore = `M${lx - 2.1} ${ly - 2.6}H${lx + 2.1}L${lx + 1.6} ${ly + 2.5}H${lx - 1.6}Z`;
 const lanternBase = `M${lx - 3.6} ${ly + 3.8}H${lx + 3.6}L${lx} ${ly + 6.0}Z`;
 
+/** The near lantern is drawn at 1 and set this much larger about its foot, so it still reads on the mat. */
+const NEAR = 1.5;
+const [NX, NY] = [f1(poleX * (1 - NEAR)), f1(poleFootY * (1 - NEAR))];
+/** Where its light hangs once placed. */
+const [LX, LY] = [f1(NX + lx * NEAR), f1(NY + ly * NEAR)];
+
 // Second, much fainter lantern even further away near the right horizon.
 const farPoleX = 130;
 const farPoleFootY = 123.5;
@@ -44,23 +50,23 @@ const farLy = farPoleTopY + 4.6;
 // Organic, unevenly spaced shimmering reflection bands stretching across the dark wet plain toward the viewer.
 const reflBars: ReadonlyArray<readonly [number, number, number, number]> = [
   // [cx, y, halfW, thickness]
-  [lx + 0.4, 134, 4.0, 1.8],
-  [lx - 0.6, 138.5, 6.2, 2.0],
-  [lx + 1.5, 144.5, 5.4, 2.1],
-  [lx - 1.2, 149.5, 9.2, 2.6],
-  [lx + 0.8, 157, 8.0, 2.6],
-  [lx - 1.8, 163, 12.6, 3.1],
-  [lx + 2.2, 171.5, 11.2, 3.0],
-  [lx - 1.2, 179, 15.8, 3.5],
-  [lx + 1.6, 188.5, 14.0, 3.4],
-  [lx - 2.0, 196.5, 19.2, 4.0],
-  [lx + 1.2, 207, 17.5, 3.8],
-  [lx - 0.5, 217, 22.4, 4.2],
+  [LX + 0.4, 134, 4.0, 1.8],
+  [LX - 0.6, 138.5, 6.2, 2.0],
+  [LX + 1.5, 144.5, 5.4, 2.1],
+  [LX - 1.2, 149.5, 9.2, 2.6],
+  [LX + 0.8, 157, 8.0, 2.6],
+  [LX - 1.8, 163, 12.6, 3.1],
+  [LX + 2.2, 171.5, 11.2, 3.0],
+  [LX - 1.2, 179, 15.8, 3.5],
+  [LX + 1.6, 188.5, 14.0, 3.4],
+  [LX - 2.0, 196.5, 19.2, 4.0],
+  [LX + 1.2, 207, 17.5, 3.8],
+  [LX - 0.5, 217, 22.4, 4.2],
 ];
 
 const reflPathShape =
-  `M${lx - 3} 131C${lx - 6} 152 ${lx - 14} 178 ${lx - 26} 226` +
-  `H${lx + 26}C${lx + 14} 178 ${lx + 6} 152 ${lx + 3} 131Z`;
+  `M${LX - 3} 131C${LX - 6} 152 ${LX - 14} 178 ${LX - 26} 226` +
+  `H${LX + 26}C${LX + 14} 178 ${LX + 6} 152 ${LX + 3} 131Z`;
 
 // Second tiny warm reflection whisper below the distant lantern.
 const farReflBars: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -112,7 +118,7 @@ export const farLantern: ArtPiece = {
       .map(([cx, y, hw]) => `M${f1(cx - hw)} ${y}H${f1(cx + hw)}`)
       .join("");
     const reflLayer =
-      p.scumble(lx, 174, 18, 42, { color: p.accent, pressure: 0.36, angle: 1 }) +
+      p.scumble(LX, 174, 18, 42, { color: p.accent, pressure: 0.36, angle: 1 }) +
       p.line(reflD, {
         color: p.light,
         weight: p.tiny ? 3.2 : 2.1,
@@ -143,7 +149,8 @@ export const farLantern: ArtPiece = {
           }));
 
     const mainLantern =
-      p.glow(lx, ly, p.tiny ? 36 : 30, 0.72, p.light) +
+      p.glow(LX, LY, p.tiny ? 40 : 38, 0.72, p.light) +
+      `<g transform="translate(${NX} ${NY}) scale(${NEAR})">` +
       p.dark(poleD, NIGHT) +
       p.line(`M${poleX} ${poleTopY}V${poleFootY}`, {
         color: p.ink,
@@ -153,11 +160,13 @@ export const farLantern: ArtPiece = {
       p.dark(lanternCap + lanternBase, NIGHT) +
       p.pencil(lanternGlass, { color: p.light, pressure: 1, angle: 88 }) +
       p.pencil(lanternCore, { color: "#FFFFFF", pressure: 1 }) +
-      p.m(lanternCap + lanternGlass + lanternBase);
+      p.m(lanternCap + lanternGlass + lanternBase) +
+      "</g>";
 
     return p.stars(stars) + skyHaze + plainLayer + reflLayer + farLayer + mainLantern;
   },
   reference: (k) => {
+    const near = (content: string | (() => string)) => k.at(NX, NY, 0, NEAR, content);
     const earth = k.tone(k.local.earth);
     const iron = k.tone(k.local.iron);
     const wood = k.tone(k.local.darkWood);
@@ -238,12 +247,12 @@ export const farLantern: ArtPiece = {
         horizon: horizonY,
         lift: 0.42,
         patches: 10,
-        glow: { at: [lx + 4, ly + 10], r: 84, color: k.suit.bright, strength: 0.46 },
+        glow: { at: [LX + 4, LY + 16], r: 104, color: k.suit.bright, strength: 0.75 },
       }) +
       k.soft(skyClouds, 7) +
       // Asymmetric horizontal night mist around the lantern height so the glow drifts naturally instead of ringing.
       k.soft(
-        `<ellipse cx="${lx + 6}" cy="${ly + 2}" rx="48" ry="18" fill="${k.suit.haze}" opacity="0.3"/>` +
+        `<ellipse cx="${LX + 6}" cy="${LY + 6}" rx="56" ry="26" fill="${k.suit.haze}" opacity="0.34"/>` +
           `<rect x="${k.view.x}" y="114" width="${k.view.w}" height="12" fill="${k.suit.haze}" opacity="0.28"/>`,
         6,
       ) +
@@ -274,8 +283,8 @@ export const farLantern: ArtPiece = {
         k.fill(
           reflPathShape,
           k.lin(
-            [lx, 130],
-            [lx, 224],
+            [LX, 130],
+            [LX, 224],
             [
               [0, warmAmber, 0.58],
               [0.44, warmEdge, 0.44],
@@ -286,60 +295,61 @@ export const farLantern: ArtPiece = {
         ),
         4.2,
       ) +
-      k.glow(lx, 162, 34, warmAmber, 0.28) +
+      k.glow(LX, 162, 40, warmAmber, 0.42) +
       mainReflStrokes +
       // 4. Second faint warm lantern even further off on the right horizon, with a soft warm reflection.
-      k.glow(farLx, farLy, 16, warmEdge, 0.42) +
+      k.glow(farLx, farLy, 20, warmEdge, 0.6) +
       k.glow(farLx, farLy, 8, warmAmber, 0.68) +
       k.line(farPoleD, wood.deep, 1.4, 0.86) +
       k.fill(circle(farLx, farLy, 2.0), warmAmber) +
       farReflStrokes +
       // 5. Primary tall slender pole & small glowing warm lantern (the focal accent!).
-      k.glow(lx, ly, 24, warmEdge, 0.56) +
-      k.glow(lx, ly, 12, warmAmber, 0.78) +
-      k.soft(
-        `<ellipse cx="${poleX}" cy="${poleFootY + 1.5}" rx="10" ry="2.6" fill="#05040A" opacity="0.8"/>`,
-        1.4,
+      k.glow(LX, LY, 44, warmEdge, 0.6) +
+      k.glow(LX, LY, 24, warmAmber, 0.9) +
+      near(
+        k.soft(
+          `<ellipse cx="${poleX}" cy="${poleFootY + 1.5}" rx="10" ry="2.6" fill="#05040A" opacity="0.8"/>`,
+          1.4,
+        ) +
+          k.fill(poleD, k.shaded(wood, [poleX + 2, 100], [poleX - 2, 100])) +
+          k.line(
+            `M${poleX + 0.8} ${poleTopY + 2}V${poleFootY - 2}`,
+            k.mix(wood.lit, warmAmber, 0.42),
+            0.9,
+            0.78,
+          ) +
+          k.line(bracketD, iron.shadow, 1.5) +
+          k.fill(lanternCap + lanternBase, iron.deep) +
+          k.fill(
+            lanternGlass,
+            k.rad([lx, ly], 5.2, [
+              [0, "#FFFFFF"],
+              [0.45, warmCore],
+              [0.82, warmAmber],
+              [1, warmEdge],
+            ]),
+          ) +
+          k.fill(lanternCore, "#FFFFFF", 0.95),
       ) +
-      k.fill(poleD, k.shaded(wood, [poleX + 2, 100], [poleX - 2, 100])) +
-      k.line(
-        `M${poleX + 0.8} ${poleTopY + 2}V${poleFootY - 2}`,
-        k.mix(wood.lit, warmAmber, 0.42),
-        0.9,
-        0.78,
-      ) +
-      k.line(bracketD, iron.shadow, 1.5) +
-      k.fill(lanternCap + lanternBase, iron.deep) +
-      k.fill(
-        lanternGlass,
-        k.rad([lx, ly], 5.2, [
-          [0, "#FFFFFF"],
-          [0.45, warmCore],
-          [0.82, warmAmber],
-          [1, warmEdge],
-        ]),
-      ) +
-      k.fill(lanternCore, "#FFFFFF", 0.95) +
       edgeReeds;
 
     return {
       picture,
       // Keep ~80% of the sky and plain at 0 salience so the emptiness gets huge calm gouache strokes!
       salience:
-        k.focus(lx, ly, 22, 24, 1) +
-        k.focus(lx, 170, 28, 46, 0.76) +
+        k.focus(LX, LY, 28, 30, 1) +
+        k.focus(LX, 170, 28, 46, 0.76) +
         k.focus(farLx, farLy, 12, 12, 0.82) +
-        k.mark(poleD + bracketD, 0.86, 2.0) +
+        near(k.mark(poleD + bracketD, 0.86, 2.0)) +
         k.mark(farPoleD, 0.76, 1.6),
       direction:
         k.dir(`M${k.view.x} 0H${k.view.x + k.view.w}V${horizonY}H${k.view.x}Z`, -2, 0.65) +
         k.dir(plainFull, 1, 0.92) +
-        k.dir(poleD, 90),
+        near(() => k.dir(poleD, 90)),
       crisp:
-        k.mark(lanternGlass, 0.95) +
-        k.mark(lanternCap + lanternBase, 0.9) +
-        k.mark(poleD, 0.88) +
-        k.mark(circle(farLx, farLy, 2.2), 0.9),
+        near(
+          k.mark(lanternGlass, 0.95) + k.mark(lanternCap + lanternBase, 0.9) + k.mark(poleD, 0.88),
+        ) + k.mark(circle(farLx, farLy, 2.2), 0.9),
       // Only stars and the tiny warm core of the distant lantern as specks — reflection path stays pure smooth brushwork!
       specks: k.fill(stars, k.light) + k.fill(circle(farLx, farLy, 1.35), "#FFF0B8"),
     };

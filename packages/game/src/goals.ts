@@ -10,7 +10,7 @@ import {
   reachOf,
   spanOf,
 } from "./geometry.ts";
-import type { Goal, Progress, RulesConfig, Seat } from "./schema.ts";
+import type { CardId, Goal, Progress, RulesConfig, Seat } from "./schema.ts";
 
 /** What goal progress needs to know. Satisfied by both `GameState` and `PlayerView`-derived data. */
 export type GoalBoard = BoardWithBonus & {
@@ -31,11 +31,12 @@ export const goalOf = (greatWork: string): Goal =>
 /** Longest path any of `seat`'s constellations could be invoked along, ignoring spent. */
 export const potentialPath = (board: GoalBoard, seat: Seat) => {
   const adj = connections(board, seat);
-  let best = 0;
+  let best: ReadonlyArray<CardId> = [];
   for (const c of constellations(board, seat)) {
     const reach = reachOf(board.config, c.power);
-    if (Math.min(reach, c.cards.length) <= best) continue;
-    best = Math.max(best, longestPath(adj, c.cards, reach));
+    if (Math.min(reach, c.cards.length) <= best.length) continue;
+    const path = longestPath(adj, c.cards, reach);
+    if (path.length > best.length) best = path;
   }
   return best;
 };
@@ -99,7 +100,7 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
         const invoked = board.players[seat].longestPath;
         return invoked >= goal.n
           ? invoked
-          : Math.max(invoked, Math.min(potentialPath(board, seat), goal.n - 1));
+          : Math.max(invoked, Math.min(potentialPath(board, seat).length, goal.n - 1));
       }
       case "sigils":
         return mat.reduce((n, s) => n + (s?.face === "up" ? s.sigils : 0), 0);
@@ -128,6 +129,66 @@ export const goalProgress = (board: GoalBoard, seat: Seat): Progress => {
         ? columnsNeeded(board.config, goal.n)
         : goal.n;
   return { current, target };
+};
+
+/**
+ * The cards on `seat`'s mat that count toward their Great Work now, left to right, so they can be
+ * lit one by one. Pilgrim's Road gives the longest path they could walk, in order. The Unmaking
+ * gives none: what counts there lies in a void.
+ */
+export const goalCards = (board: GoalBoard, seat: Seat): ReadonlyArray<CardId> => {
+  const goal = goalOf(board.players[seat].greatWork);
+  const { cols, rows } = board.config;
+  const spots = board.mats[seat].flatMap((slot, i) =>
+    slot ? [{ slot, x: i % cols, y: Math.floor(i / cols) }] : [],
+  );
+  const groups = constellations(board, seat).map((c) => new Set(c.cards));
+  type Spot = (typeof spots)[number];
+  const across = (keep: (s: Spot) => boolean) =>
+    spots
+      .filter(keep)
+      .toSorted((a, b) => a.x - b.x || a.y - b.y)
+      .map((s) => s.slot.id);
+  /** The constellation that scores highest, or no cards. */
+  const best = (score: (cards: ReadonlySet<CardId>) => number) => {
+    const none: ReadonlySet<CardId> = new Set();
+    return groups.reduce((a, b) => (score(b) > (a.size > 0 ? score(a) : 0) ? b : a), none);
+  };
+  const count = (cards: ReadonlySet<CardId>, keep: (s: Spot) => boolean) =>
+    spots.filter((s) => cards.has(s.slot.id) && keep(s)).length;
+  switch (goal.type) {
+    case "constellationSize": {
+      const cards = best((g) => g.size);
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "constellationCount": {
+      const cards = new Set(groups.filter((g) => g.size >= goal.size).flatMap((g) => [...g]));
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "constellationTag": {
+      const tagged = (s: Spot) => getCard(s.slot.def).tags.includes(goal.tag);
+      const cards = best((g) => count(g, tagged));
+      return across((s) => cards.has(s.slot.id) && tagged(s));
+    }
+    case "opponentVoid":
+      return [];
+    case "pathLength":
+      return potentialPath(board, seat);
+    case "sigils":
+      return across((s) => s.slot.face === "up" && s.slot.sigils > 0);
+    case "constellationColumns": {
+      const cards = best(
+        (g) => new Set(spots.filter((s) => g.has(s.slot.id)).map((s) => s.x)).size + g.size / 100,
+      );
+      return across((s) => cards.has(s.slot.id));
+    }
+    case "corners": {
+      const corner = (s: Spot) =>
+        (s.x === 0 || s.x === cols - 1) && (s.y === 0 || s.y === rows - 1);
+      const cards = best((g) => count(g, corner) + Math.min(g.size, goal.size));
+      return across((s) => cards.has(s.slot.id));
+    }
+  }
 };
 
 /** Whether `seat` has achieved their Great Work. */

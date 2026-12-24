@@ -1,5 +1,4 @@
-import { type Action, heuristicBot } from "@asterism/game";
-import { terms } from "#lib/terms.svelte.ts";
+import { type Action, OFFERING_GAP, OFFERING_HAND } from "@asterism/game";
 import type { Cue } from "./cues.ts";
 import { settings } from "./settings.svelte.ts";
 import type { Table } from "./table.svelte.ts";
@@ -15,6 +14,8 @@ export type Deed = {
   /** `go`: this is the move to make. `quiet`: you may. `them`: not yours to press. `warn`: press again to mean it. */
   readonly tone: "go" | "quiet" | "them" | "warn";
   readonly disabled?: boolean;
+  /** Not now, but a press says why. */
+  readonly dim?: boolean;
   readonly title?: string;
   readonly run: () => void;
 };
@@ -169,7 +170,7 @@ export class Helm {
       return p.type === "chooseHandCard"
         ? {
             id: "chance",
-            label: "Any card",
+            label: "At random",
             key: "S",
             tone: "quiet",
             title: "Let chance pick the card you lose",
@@ -240,64 +241,82 @@ export class Helm {
     if (t.mode.t !== "idle")
       return { id: "cancel", label: "Cancel", key: "Q", tone: "quiet", run: () => t.cancel() };
     if (!v.config.offering) return null;
-    const me = v.players[t.seat];
     return {
       id: "offering",
       label: "Offering",
       key: "O",
-      tone: "quiet",
-      disabled: !t.canOffer,
-      title: me.offered
-        ? "You made your offering this turn"
-        : t.canOffer
-          ? "Put two hand cards under your deck to play one more card"
-          : "An offering takes three cards in hand",
-      run: () => t.toggleOffer(),
+      tone: t.canOffer ? "go" : "quiet",
+      dim: !t.canOffer,
+      title: this.#noOffer || "Put two hand cards under your deck to play one more card",
+      run: () => this.offer(),
     };
   });
 
-  /** Only in a game in this page, and never when the bot is set to its sharpest. */
-  get canHint() {
-    const t = this.table;
-    return (
-      t.session.connection === "local" &&
-      t.myTurn &&
-      !t.prompt &&
-      !t.animating &&
-      t.legal.length > 0
-    );
-  }
-
-  /** Set up the move a decent player would make, and stop there: it is yours to make. */
-  hint() {
+  /** Why there is no offering to make now. Empty when there is. */
+  #noOffer = $derived.by(() => {
     const t = this.table;
     const v = t.shown;
-    if (!v || !this.canHint) return;
-    const legal = t.legal.filter((a) => a.type !== "mulligan");
-    const a: Action = heuristicBot(v, legal, v.turn * 97 + 13);
-    t.closePeek();
+    if (!v || t.seat === null || t.canOffer) return "";
+    const me = v.players[t.seat];
+    if (!t.myTurn) return "Wait for your turn";
+    if (me.offered) return "One offering a turn, and you made it";
+    if (v.hand.length < OFFERING_HAND) return `An offering takes ${OFFERING_HAND} cards in hand`;
+    return `Only while they have ${OFFERING_GAP}+ more cards face up`;
+  });
+
+  offer() {
+    const t = this.table;
+    if (t.animating || t.prompt || !t.shown?.config.offering) return;
+    if (this.#noOffer) this.say(this.#noOffer, "refuse");
+    else t.toggleOffer();
+  }
+
+  /** A game in this page has a bot to ask, unless it is set to its sharpest. */
+  get hints() {
+    const s = this.table.session;
+    return !!s.hint && !("level" in s && s.level === "sharp");
+  }
+
+  get canHint() {
+    const t = this.table;
+    return this.hints && t.myTurn && !t.animating && !t.hinting && t.legal.length > 0;
+  }
+
+  /** Set up the move a good player would make, and stop there: it is yours to make. */
+  async hint() {
+    const t = this.table;
+    if (!this.canHint) return;
+    const a = await t.hint();
+    if (a) this.say(this.#suggest(a), "hint");
+  }
+
+  #suggest(a: Action) {
+    const t = this.table;
     switch (a.type) {
       case "play": {
-        t.mode = { t: "play", card: a.card, placement: a.placement };
-        t.hover = { mat: a.mat ?? v.seat, cell: a.cell };
         const how =
           a.placement === "down" ? " face down" : a.placement === "reversed" ? " reversed" : "";
-        return this.say(`Play ${t.nameOf(a.card)}${how} here`, "hint");
+        return `Play ${t.nameOf(a.card)}${how} here`;
       }
       case "invoke":
-        t.mode = { t: "invoke", path: a.path };
-        return this.say(
-          a.path.length === 1 ? `Invoke ${t.nameOf(a.path[0]!)}` : `Invoke these ${a.path.length}`,
-          "hint",
-        );
+        return a.path.length === 1
+          ? `Invoke ${t.nameOf(a.path[0]!)}`
+          : `Invoke these ${a.path.length}`;
       case "flip":
-        t.mode = { t: "flip", card: a.card, reversed: a.reversed };
-        return this.say(`Flip ${t.nameOf(a.card)} face up`, "hint");
+        return `Flip ${t.nameOf(a.card)} face up`;
       case "offer":
-        t.mode = { t: "offer", cards: a.cards };
-        return this.say("Offer these two for one more play", "hint");
+        return "Offer these two for one more play";
+      case "pickCard":
+        return `Choose ${t.nameOf(a.card)}`;
+      case "pickCell":
+        return "Choose this cell";
+      case "skip":
+      case "skipRest":
+        return "Better to skip this one";
+      case "mulligan":
+        return "Redraw this hand";
       default:
-        return this.say("Nothing better to do: end your turn", "hint");
+        return "Nothing better to do: end your turn";
     }
   }
 
@@ -307,7 +326,7 @@ export class Helm {
     const v = t.shown;
     if (!v || t.seat === null || !this.invoke || this.invoke.legal) return "";
     return this.invoke.n === 1 && v.config.soloInvokes > 0
-      ? `Only ${v.config.soloInvokes === 1 ? "one lone card" : `${v.config.soloInvokes} lone cards`} a turn: go on to another of this ${terms.constellation}`
+      ? `Only ${v.config.soloInvokes === 1 ? "one lone card" : `${v.config.soloInvokes} lone cards`} a turn: add another`
       : "";
   });
 }

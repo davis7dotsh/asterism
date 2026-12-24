@@ -223,7 +223,7 @@ export const tableLayout = (o: {
   const HEAD = 52;
   const CALL = 6;
   const CLOTH = 10;
-  const PANEL = 126;
+  const PANEL = 130;
   const ACT = 132;
   const handW = (w: number) => Math.min(104, Math.max(72, w * 1.7));
   const handStrip = (w: number) => handW(w) * ratio + 14;

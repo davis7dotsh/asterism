@@ -1,12 +1,14 @@
 # @asterism/card-art
 
-Card faces, card back, symbols and the 31 art pieces, all as plain SVG strings, drawn to look like coloured pencil on dark paper. No DOM, no fonts, no external assets, no texture filters: the same string renders identically in the browser, in `tools/play` screenshots and in the contact sheet, and the same card always renders the same string.
+Card faces, card back, symbols and the art pieces, all as plain SVG strings, drawn to look like coloured pencil on dark paper. No DOM and no texture filters: the same card always renders the same string, in the browser and in the contact sheet.
 
 ## API
 
 ```ts
 import {
-  renderCard, // (def | null, { size, look, state, uid, width }) => svg string
+  renderCard, // (def | null, { size, look, state, uid, width, painted }) => svg string
+  cardLayers, // the same card as a fixed ground and the marks over it, for CardFace
+  cardKey, // everything the drawing depends on, as one string: same key, same card
   cardDimensions, // (size, look, type) => { width, height } px; reserve it to avoid layout shift
   plaqueWidth, // deprecated: returns cardWidth unchanged (Great Works are ordinary cards now)
   DEFAULT_LOOK,
@@ -36,8 +38,8 @@ import CardFace from "@asterism/card-art/CardFace.svelte";
 ```
 
 - `card`: a `CardDef` from `@asterism/game`. `null`, `UNKNOWN_CARD` or `state.face === "down"` render the card back.
-- `size`: `"tiny"` (no text; below about 120px wide), `"medium"` (the play-size face, for 120 to 220px wide on the mat and in hand), `"large"` (inspect and hover, 300px and up). Size picks the level of detail, not just the scale; the defaults in `CARD_WIDTHS` are 72, 168 and 320. The SVG has a `viewBox`, so `width` (or CSS) can still resize it: pick `size` from the width you render at.
-- `state` (all optional; a game `Slot` fits as is): `face`, `reversed`, `reversedView` (`"table"` = rotated 180°, default; `"readable"` = upright with the table ports drawn on their reversed sides, a ⇅ badge, reversed text active), `spent`, `ward`, `sigils`, `highlight` (`"none" | "selectable" | "selected" | "dim"`), `focus`.
+- `size`: `"tiny"` (no text; below about 100px wide), `"medium"` (the play-size face, 105 to 220px wide), `"large"` (inspect and hover, 250px and up). Size picks the level of detail, not just the scale; the defaults in `CARD_WIDTHS` are 72, 168 and 320. A medium card narrower than 130px (`COMPACT_BELOW`) is set for the mat: no tags, larger effect type, and the effect box takes the room.
+- `state` (all optional; a game `Slot` fits as is): `face`, `reversed`, `reversedView` (`"table"` = rotated 180°, default; `"readable"` = upright with the table ports drawn on their reversed sides, reversed text active; every reversed card has a gold name and one small gilt coin in the art window), `spent`, `ward`, `sigils`, `highlight` (`"none" | "selectable" | "selected" | "dim"`), `focus`.
 - `look`: partial `LookConfig`, merged over `DEFAULT_LOOK`:
   - `aspect`: `"classic"` (2:3, default; 200×300 layout units), `"tall"` (1:2), `"tarot"` (4:7), `"poker"` (~5:7; 200×275 layout units). Every height times every default width is a whole number of pixels, so ports on neighbouring cards line up exactly
   - `namePlacement`: `"top"` (default) or `"bottom"`
@@ -47,11 +49,19 @@ import CardFace from "@asterism/card-art/CardFace.svelte";
 - `uid`: prefix for ids inside the SVG (patterns, clip paths). The Svelte wrapper passes `$props.id()`. Without it a deterministic id is derived from the inputs, which collides if the same card/state is inlined twice on one page. The pencil strokes are seeded from the card, never from `uid` or the state, so two copies of a card match and selecting a card does not move a single stroke.
 - `painted`: a `PaintedResolver`, `(name, variant) => url | undefined`. With it, a card whose art has a painting (listed in `PAINTED`, `src/painted.ts`) shows the painted image in its art window; without it, or for a piece not painted yet, the card keeps its drawn art. `CardFace.svelte` passes one for Vite apps (`paintedUrl`, also exported from its module script); scripts use `paintedDataUris()` or `paintedFileUrls()` from `paint/urls.ts`. See "Painted art" below.
 
-Every combination of look, size and state fits inside `cardDimensions`; nothing draws outside the box (highlights included), so toggling state never moves layout. Overlays (sigils, ward, focus, spent) stay upright on reversed cards and move to the flat corners of a table-reversed window. Spent and dim shade the whole face, effect box included; spent also drains the face to near-greyscale so the two never read alike. The focus token is a see-through ring, so the art stays visible under it. Great Works are ordinary cards: the same size and the same bands as a major (name, shoulder medallion, pointed-arch art window, tag ribbon, a major's effect box and type caps), told apart only by their scheme (oxblood ground with gold rosettes, gold rims, their own medallion). They draw whatever ports and power their definition has, which today is none. Their six art pieces are still drawn in a wide 216×172 box; the window cover-fits them by height, losing at most 8 units of empty margin a side.
+Every combination of look, size and state fits inside `cardDimensions`; nothing draws outside the box (highlights included), so toggling state never moves layout. Overlays (sigils, ward, focus, spent) stay upright on reversed cards and move to the flat corners of a table-reversed window. A spent card has burned down: the picture keeps its colour, banked a little, the rim is charred with a live ember line inside it, and an hourglass sits in the window. A dim card lies under an even, opaque night-blue veil. Suit, power, name and ports are drawn above both.
 
-The default card is 2:3. At the default widths that is 72×108 (tiny), 168×252 (medium) and 320×480 (large), for every card type. The 2:3 face is balanced for the art. On the table a card's height is what is fixed, and at the same height a 2:3 card is a third wider than a tall one, so its effect type is set at about 0.83 of the tall face's unit size (caps 16.25 lesser and 15.5 major at medium, 11 and 10.4 at large) and still comes out larger on screen: every card's text, and the limit texts, are at least as large in pixels as on a tall card of the same height. The effect box is as much shorter (66 units lesser, 74 major at medium) and the header is one band: the name sits under the N port (baseline y 40 at medium, 37 at large) and the suit medallion and power pips sit on the arch's shoulders, 12 units below its apex, over the window's top corners. That leaves a near-square art window, 158 units wide and 158 high on a lesser card at medium (150 on a major), 171 and 161 at large, and 136×176 at tiny. Each piece is fitted to it by its `focus` band; a full-height subject comes out at about 0.75 to 0.87 of its drawn size. The name size, ports and badges are the same as on the other aspects. With the name at the bottom or the suit folded into the name, the header falls back to the row layout.
+The default card is 2:3. At the default widths that is 72×108 (tiny), 168×252 (medium) and 320×480 (large), for every card type.
 
-The effect box has a fixed height per card class and size, so every card of a class has the same art height. Text is set at the largest size that fits, up to a cap: at medium the box is taller (about a fifth of a lesser card, a quarter of a major) and short effects are set large, so one- and two-line effects read at 120px wide; at large the box is smaller (3 lines on lesser cards, 4 on majors and Great Works) and the art takes more of the card. Text at the limits (60 + 60 lesser, 140 major, 120 Great Work) still fits. A dotted rule and the ⇅ glyph set the reversed effect apart; the inactive effect is set back in a paler ink. Condition clauses that open a sentence and end in a colon or comma ("2nd+ on the path:", "Reveal:", "Ends a path of 3+:", "While face up,") are bold in the suit's deep tint.
+The effect box is as deep as its text needs, down to a least height per size, and the art window takes the rest. Type has a floor (`TYPE` in `src/render.ts`): effect text is never under 10px on a 105px card or 14px on a 250px one. Short effects are set larger. Conditions (`2nd+ on the path:`, `Ends a path of 3+:`, `Behind:`, `Leap 2+:`, `Reveal:`) are bold in the suit's deep tint on a stroke of its colour; `When destroyed:` is dried-blood red on every suit, because it fires when the card is lost.
+
+## Type
+
+Names and tags are Cormorant Garamond 700, effect text Faustina 520 with 750 for conditions, both bundled through `@fontsource-variable` (`src/fonts.css`, imported by `CardFace.svelte`). A page that inlines `renderCard` itself must load them too; scripts use `scripts/fonts.ts`. Lines are wrapped with the fonts' real advance widths (`src/metrics.ts`), so a card wraps the same whether or not the fonts have arrived. After changing a face or weight in `src/text.ts`, run `bun scripts/metrics.ts`.
+
+## Cost
+
+Drawing a card is a few milliseconds of stroke geometry, so it happens once. A card is two layers: the ground (frame, picture, parchment: about 24 KB at medium, the same in every state) and the marks (text, name, ports and everything a state changes: about 4 KB). Both are memoised by `cardKey`. `CardFace` compares keys first, so an update that changes nothing on a card costs about 0.01 ms and touches no DOM, and a state change swaps only the marks.
 
 Each portrait piece declares a `focus` band (its essential vertical extent). Wide windows (tarot, poker) crop to that band and scale up towards filling the width instead of shrinking the whole portrait into the middle; the fit leaves headroom under the arch apex and, in poker, room for the tag ribbon that straddles the window's lower rim.
 
@@ -62,8 +72,8 @@ Everything is coloured pencil on dark toned paper: see "Coloured pencil" below. 
 ## Level of detail
 
 - tiny: no text. Big suit medallion and pips, big ports, effect-kind icons on dark discs in the band below the art window (a third kind shares a pill with the first; the guard icon is the same shield as the ward badge), thick strokes; fine lines, hatching and background stars are dropped so the art reads as a silhouette. Pencil: the cheap version. Flat shapes, plain lines, one coarse lay of strokes on the ground, no paper tooth.
-- medium: everything, laid out for reading small. Bold name, the largest effect text that fits (upright and slightly heavier, never italic), tags on a ribbon that straddles the art window's lower rim, no corner ornaments. The art window is half of a 2:3 card's height or a little more, and near square. Pencil: full stroke work at a coarser pitch, in whole units, with tone ramps in two passes and key lines drawn once. This is the size a game shows 30 to 45 of, at 100 to 190px wide.
-- large: everything, finest linework, the art at its biggest. Tags on their own line in italics, the reversed effect in italics. Pencil: the full treatment. Finer strokes, three-pass tone ramps, key lines restated, a second finer paper grain.
+- medium: everything, laid out for reading small. Bold name, the largest effect text that fits, tags on a ribbon that straddles the art window's lower rim, no corner ornaments. The art window is half of a 2:3 card's height or a little more, and near square. Pencil: full stroke work at a coarser pitch, in whole units, with tone ramps in two passes and key lines drawn once. This is the size a game shows 30 to 45 of, at 100 to 190px wide.
+- large: everything, finest linework, the art at its biggest. The frame has its inner line and corner stars. Pencil: the full treatment. Finer strokes, three-pass tone ramps, key lines restated, a second finer paper grain.
 
 ## Painted art
 
@@ -86,6 +96,7 @@ vp run @asterism/card-art#sheet -- --play  # only the play-size sheets (quick, f
 vp run @asterism/card-art#sheet -- --pencil  # only pencil.png, the primitives swatch (quick, for work on the pen)
 vp run @asterism/card-art#sheet -- --painted # only painted/: each painted card at its real sizes, and all of them at mat size
 vp run @asterism/card-art#sheet -- --drawn   # any of the above with the drawn art instead of the paintings
+bun scripts/proof.ts                         # every card in every state at 72, 105, 140, 250 and 420px; fails on overflow or movement
 ```
 
 `SHEET_OUT=/some/dir` writes somewhere other than `out/`.
@@ -100,7 +111,7 @@ One illustrator, one box of soft waxy pencils, dark toned paper. The look comes 
 - **Lines follow pressure.** Every pen line is the same path with its vertices nudged, short straight runs bowed a hair and long ones wavering off the rule and back. At large, lines of medium weight and up are ribbons whose width follows the pressure on the pencil: they swell and thin along their length, taper at open ends, skip here and there, and key outlines are restated beside themselves. At play size a key line is one stroke gone over with a broken, heavier pass.
 - **Paper tooth is one small tile.** A 2-bit grain image (0.5 to 1.5 KB as a data URI, built once) in a `<pattern>`, laid by the renderer once over the frame and the art together, blended as soft light. That blend is what makes it behave like pressure: mid and dark tones (light pressure over dark paper) break up strongly, bright burnished colour only deepens a little and stays clean, and white and bare paper do not change. It is the one blended element on a card. Names, text, marks, ports and state overlays are drawn after it. Pieces never add grain of their own.
 - **Large grounds are hatch tiles.** The card ground and the rims are `<pattern>`s of strokes (`layDef` in `src/paper.ts`), so a whole card of hatching costs one small tile.
-- **Marks are laid in pencil too.** At medium and large, suit marks, pips, badges, effect icons, ports and the selection ring keep their exact shapes and colours but are filled with a pencilled paint of that colour (`inkDef`: the colour, solid, with short strokes of a slightly deeper tone), and badge rings are drawn by hand. Dim and spent shade the whole face with an even veil and hatch over the art window only, never the effect text. Tiny stays crisp.
+- **Marks are laid in pencil too.** At medium and large, suit marks, pips, badges, effect icons, ports and the selection ring keep their exact shapes and colours but are filled with a pencilled paint of that colour (`inkDef`: the colour, solid, with short strokes of a slightly deeper tone), and badge rings are drawn by hand. Badge and port shapes stay exact, so ports on neighbouring cards meet.
 
 There is no `feTurbulence`, no displacement and no blur anywhere, and no smooth gradient at medium or large (tiny cards, where no stroke survives, use a plain gradient for glows and tone ramps). Each card is a self-contained SVG string: nothing needs mounting on the page.
 

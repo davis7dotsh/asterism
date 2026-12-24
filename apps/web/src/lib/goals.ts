@@ -5,7 +5,7 @@ import { cap, terms } from "#lib/terms.svelte.ts";
 export const goalPhrase = (goal: Goal, config: Pick<RulesConfig, "cols">) => {
   switch (goal.type) {
     case "constellationSize":
-      return `${goal.n} cards linked together`;
+      return `${goal.n} cards linked`;
     case "constellationCount":
       return `${goal.n} ${terms.constellation}s of ${goal.size}+`;
     case "constellationTag":
@@ -17,7 +17,7 @@ export const goalPhrase = (goal: Goal, config: Pick<RulesConfig, "cols">) => {
     case "sigils":
       return `${goal.n} sigils`;
     case "constellationColumns":
-      return `${goal.size}+ linked across ${Math.min(goal.n, config.cols)} columns`;
+      return `${goal.size}+ linked, ${Math.min(goal.n, config.cols)} columns wide`;
     case "corners":
       return `${goal.n} corners, ${goal.size}+ linked`;
   }

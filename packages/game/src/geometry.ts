@@ -357,30 +357,26 @@ export const pathsFrom = (
   return out;
 };
 
-/** Length in cards of the longest simple path within `maxCards`, starting anywhere in `cards`. */
+/** The longest simple path within `maxCards`, starting anywhere in `cards`. */
 export const longestPath = (
   adj: ReadonlyMap<CardId, ReadonlyArray<CardId>>,
   cards: ReadonlyArray<CardId>,
   maxCards: number,
 ) => {
-  let best = 0;
-  const onPath = new Set<CardId>();
-  const walk = (id: CardId, len: number) => {
-    if (len > best) best = len;
-    if (best >= maxCards || len >= maxCards) return;
-    for (const n of adj.get(id) ?? []) {
-      if (onPath.has(n)) continue;
-      onPath.add(n);
-      walk(n, len + 1);
-      onPath.delete(n);
-    }
+  let best: ReadonlyArray<CardId> = [];
+  const path: CardId[] = [];
+  const walk = (id: CardId) => {
+    path.push(id);
+    if (path.length > best.length) best = [...path];
+    if (best.length < maxCards && path.length < maxCards)
+      for (const n of adj.get(id) ?? []) if (!path.includes(n)) walk(n);
+    path.pop();
   };
-  for (const c of cards) {
-    if (best >= Math.min(maxCards, cards.length)) break;
-    onPath.add(c);
-    walk(c, 1);
-    onPath.delete(c);
-  }
+  if (maxCards > 0)
+    for (const c of cards) {
+      if (best.length >= Math.min(maxCards, cards.length)) break;
+      walk(c);
+    }
   return best;
 };
 

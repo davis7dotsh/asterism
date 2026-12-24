@@ -112,7 +112,7 @@ describe("power and paths", () => {
       0: [
         { x: 0, y: 0, def: "wick.ember" },
         { x: 1, y: 0, def: "wick.ember" },
-        { x: 4, y: 2, def: "threshold.ember" },
+        { x: 4, y: 2, def: "test.dim" },
       ],
     });
     expect(constellations(state, 0).map((c) => c.power)).toEqual([2, 0]);
@@ -120,15 +120,15 @@ describe("power and paths", () => {
     const buffed = setup({
       0: [
         { x: 0, y: 0, def: "wick.ember" },
-        { x: 3, y: 2, def: "astrolabe" },
+        { x: 3, y: 2, def: "test.star" },
       ],
     });
-    // Astrolabe: +1 to each of its owner's constellations (including its own).
+    // test.star: 1 pip and +1 to each of its owner's constellations (including its own).
     expect(constellations(buffed.state, 0).map((c) => c.power)).toEqual([2, 2]);
-    // Hollow Crown on mat 1 gives mat 0 -1: net +0 on top of pips.
+    // test.shade on mat 1 gives mat 0 -1, and power stops at 0.
     const both = setup({
-      0: [{ x: 0, y: 0, def: "threshold.ember" }],
-      1: [{ x: 0, y: 0, def: "hollow-crown" }],
+      0: [{ x: 0, y: 0, def: "test.dim" }],
+      1: [{ x: 0, y: 0, def: "test.shade" }],
     });
     expect(constellations(both.state, 0)[0]!.power).toBe(0);
   });

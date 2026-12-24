@@ -6,7 +6,7 @@
   import { DEFAULT_LOOK } from "#lib/look.ts";
   import { need } from "#lib/theme/pencil.ts";
   import MiniMat from "./MiniMat.svelte";
-  import { demoBoard, pathRow, resolutionRow } from "./boards.ts";
+  import { demoBoard, pathRow, resolutionRow, resonantRow } from "./boards.ts";
   import type { Option, Question } from "./questions.ts";
 
   let { question, option }: { question: Question; option: Option } = $props();
@@ -40,6 +40,19 @@
     {@const reach = reachOf(b.config, g.power)}
     <MiniMat board={b} path={["d0", "d1", "d2"].slice(0, reach)} width={240} height={128} />
     <p class="cap">Power {g.power} · paths of up to <b>{reach}</b> card{reach === 1 ? "" : "s"}</p>
+  {:else if question.demo === "resonance"}
+    {@const b = resonantRow(rules)}
+    {@const path = ["d0", "d1", "d2", "d3"]}
+    {@const last = previewInvoke(b, 0, path).at(-1)}
+    <MiniMat board={b} {path} width={240} height={128} />
+    <p class="cap">{last?.twice ? "Wick, the 4th card, draws three, twice" : "Wick, the 4th card, draws three"}</p>
+  {:else if question.demo === "offering"}
+    <div class={["offer", { off: !option.rules?.offering }]}>
+      <CardFace card={getCard("cairn.ember")} size="tiny" width={54} />
+      <CardFace card={getCard("nettle.root")} size="tiny" width={54} />
+      <svg viewBox="0 0 40 20" width="40" height="20" aria-hidden="true"><path d="M3 10.6Q18 8.4 35 10M27 4.2L36 10L27.6 15.6" /></svg>
+      <CardFace card={getCard("threshold.root")} size="tiny" width={54} />
+    </div>
   {:else if question.demo === "matSize"}
     {@const b = demoBoard(rules.cols ?? 5, rules.rows ?? 3, [{ def: "wick.ember", x: 0, y: 0 }, { def: "dowsing-rod.veil", x: 2, y: 0 }, { def: "chalk-sigil.root", x: 0, y: 1 }])}
     <MiniMat board={b} width={240} height={168} />
@@ -162,6 +175,22 @@
     gap: 12px;
     align-items: flex-start;
     height: 214px;
+  }
+  .offer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 96px;
+  }
+  .offer.off {
+    opacity: 0.35;
+  }
+  .offer path {
+    fill: none;
+    stroke: var(--gold-hi);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .mirror.across {
     rotate: 180deg;

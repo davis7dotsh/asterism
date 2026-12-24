@@ -5,6 +5,7 @@
 import { type Goal, type PlayerView, type RulesConfig, type Seat, goalOf } from "@asterism/game";
 import { PENCIL, edge, hatch, rng, ruleEdge, shading, stroke, svgUrl } from "#lib/theme/pencil.ts";
 import { ringPath, sketch } from "./marks.ts";
+import { dangerOf } from "./reading.ts";
 import { terms } from "#lib/terms.svelte.ts";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -55,9 +56,8 @@ export const goalUnit = (goal: Goal) => {
 
 /** How a player stands: steps to go, and whether that is close enough to worry about. */
 export const raceOf = (view: PlayerView, seat: Seat) => {
-  const { current, target } = view.players[seat].progress;
-  const left = Math.max(0, target - current);
-  return { current, target, left, close: view.winner === null && current > 0 && left <= 2 };
+  const race = dangerOf(view, seat);
+  return { ...race, close: race.close && view.winner === null };
 };
 
 export const goalFor = (view: PlayerView, seat: Seat) => goalOf(view.players[seat].greatWork);
@@ -68,7 +68,7 @@ export const goalFor = (view: PlayerView, seat: Seat) => goalOf(view.players[sea
  */
 export const pipChain = (n: number, w: number, h: number, seed = 1) => {
   const r = rng(seed * 149 + n);
-  const size = Math.min(h / 2 - 1, ((w / n) * 0.8) / 2, 7.5);
+  const size = Math.min(h / 2 - 1, ((w / n) * 0.8) / 2, 8);
   const step = n > 1 ? (w - size * 2 - 2) / (n - 1) : 0;
   const cy = h / 2;
   const xs = Array.from({ length: n }, (_, i) => size + 1 + i * step);
@@ -77,7 +77,7 @@ export const pipChain = (n: number, w: number, h: number, seed = 1) => {
     return (
       Array.from({ length: 8 }, (_, i) => {
         const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
-        const rad = i % 2 ? size * 0.46 : size;
+        const rad = i % 2 ? size * 0.52 : size;
         return `${i ? "L" : "M"}${(x + Math.cos(a) * rad + j()).toFixed(1)} ${(cy + Math.sin(a) * rad + j()).toFixed(1)}`;
       }).join("") + "Z"
     );

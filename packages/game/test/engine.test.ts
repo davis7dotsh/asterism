@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   type GameState,
+  OFFERING_GAP,
   actingSeat,
   constellations,
   goalOf,
@@ -98,7 +99,7 @@ describe("effects", () => {
       {
         0: [
           { x: 0, y: 0, def: "dowsing-rod.tide" },
-          { x: 0, y: 2, def: "wick.tide" },
+          { x: 0, y: 2, def: "test.tally" },
         ],
       },
       { deck: ["nettle.root", "nettle.ember", "wick.ember"] },
@@ -109,7 +110,7 @@ describe("effects", () => {
 
   test("search by tag prompts with matching deck cards, then shuffles", () => {
     const { state, ids, deck } = setup(
-      { 0: [{ x: 0, y: 0, def: "dowsing-rod.tide" }] },
+      { 0: [{ x: 0, y: 0, def: "test.seek" }] },
       { deck: ["wick.ember", "wick.tide", "tidemother"] },
     );
     const s1 = run(state, 0, { type: "invoke", path: [ids[0]!] }).state;
@@ -273,7 +274,7 @@ describe("effects", () => {
     const { state, ids } = setup({
       0: [
         { x: 0, y: 0, def: "wick.ember" },
-        { x: 1, y: 0, def: "mirrorglass.veil", reversed: true },
+        { x: 1, y: 0, def: "test.trade" },
       ],
       1: [
         { x: 2, y: 1, def: "wick.ember", ward: true },
@@ -296,7 +297,7 @@ describe("effects", () => {
     const { state, ids } = setup({
       0: [
         { x: 0, y: 0, def: "threshold.root" },
-        { x: 0, y: 2, def: "mirror-saint" },
+        { x: 0, y: 2, def: "test.trade" },
       ],
       1: [
         { x: 0, y: 0, def: "wick.ember" },
@@ -316,7 +317,7 @@ describe("effects", () => {
 
   test("rotate toggles reversed and changes ports", () => {
     const { state, ids } = setup({
-      0: [{ x: 0, y: 0, def: "weathervane.ember" }],
+      0: [{ x: 0, y: 0, def: "test.turn" }],
       1: [{ x: 0, y: 0, def: "threshold.ember" }],
     });
     const s = run(
@@ -334,7 +335,7 @@ describe("effects", () => {
       0: [
         { x: 0, y: 0, def: "shroud.veil" },
         { x: 2, y: 0, def: "wick.ember" },
-        { x: 0, y: 2, def: "ashfall.root" },
+        { x: 0, y: 2, def: "test.burn" },
         { x: 2, y: 2, def: "wick.ember" },
       ],
       1: [{ x: 3, y: 1, def: "wick.ember" }],
@@ -359,7 +360,7 @@ describe("effects", () => {
     const { state, ids } = setup(
       {
         0: [
-          { x: 0, y: 0, def: "dawnbell.ember" },
+          { x: 0, y: 0, def: "test.wake" },
           { x: 4, y: 2, def: "wick.veil", face: "down" },
         ],
       },
@@ -372,13 +373,13 @@ describe("effects", () => {
       { type: "pickCard", card: ids[1]! },
     ).state;
     expect(slotOf(s, 0, ids[1]!)?.face).toBe("up");
-    // reveal draws 2, then Dawnbell's own draw 1.
+    // reveal draws 2, then the waker's own draw 1.
     expect(s.players[0].hand).toHaveLength(3);
   });
 
   test("flip action reveals with chosen orientation and costs the play", () => {
     const { state, ids } = setup(
-      { 0: [{ x: 1, y: 1, def: "threshold.veil", face: "down" }] },
+      { 0: [{ x: 1, y: 1, def: "test.surprise", face: "down" }] },
       { hand: ["wick.ember"], deck: ["nettle.root"] },
     );
     const s = run(state, 0, { type: "flip", card: ids[0]!, reversed: true }).state;
@@ -507,7 +508,7 @@ describe("effects", () => {
       {
         0: [
           { x: 0, y: 0, def: "threshold.root" },
-          { x: 0, y: 2, def: "nettle.ember" },
+          { x: 0, y: 2, def: "test.shed" },
         ],
       },
       { foeHand: ["wick.ember", "wick.tide"] },
@@ -693,19 +694,24 @@ describe("turn rules", () => {
     expect(errorOf(s, 0, { type: "invoke", path: [ids[1]!] })).toBe("SoloUsed");
   });
 
-  test("offering: two hand cards go under the deck for one more play, once a turn", () => {
-    const { state, hand } = setup(
-      {},
-      {
-        hand: ["wick.ember", "wick.tide", "wick.veil", "nettle.root", "nettle.ember"],
-        deck: ["shroud.root"],
-      },
-    );
+  test("offering: two hand cards go under the deck for one more play, while clearly behind", () => {
+    const board = (foes: number) =>
+      setup(
+        { 1: Array.from({ length: foes }, (_, x) => ({ x, y: 0, def: "wick.ember" })) },
+        {
+          hand: ["wick.ember", "wick.tide", "wick.veil", "nettle.root", "nettle.ember"],
+          deck: ["shroud.root"],
+        },
+      );
+    const { state, hand } = board(OFFERING_GAP);
     const offer = { type: "offer", cards: [hand[0]!, hand[2]!] } as const;
     const s = run(state, 0, offer).state;
     expect(s.players[0]).toMatchObject({ plays: 2, hand: [hand[1], hand[3], hand[4]] });
-    expect(s.players[0].deck.slice(1).sort()).toEqual([hand[0], hand[2]].sort());
+    expect(new Set(s.players[0].deck.slice(1))).toEqual(new Set([hand[0], hand[2]]));
     expect(errorOf(s, 0, { type: "offer", cards: [hand[1]!, hand[3]!] })).toBe("NoOffering");
+    const close = board(OFFERING_GAP - 1);
+    const early = { type: "offer", cards: [close.hand[0]!, close.hand[2]!] } as const;
+    expect(errorOf(close.state, 0, early)).toBe("NoOffering");
   });
 
   test("mulligan: redraw the opening hand once, before anything else", () => {
@@ -723,7 +729,7 @@ describe("turn rules", () => {
       {
         0: [
           { x: 0, y: 0, def: "mirrorglass.veil" },
-          { x: 1, y: 0, def: "hedge-charm.tide" },
+          { x: 1, y: 0, def: "test.guard" },
           { x: 2, y: 0, def: "wick.ember" },
         ],
       },
@@ -830,7 +836,7 @@ describe("8×4 primitives", () => {
     const { state, ids, hand } = setup(
       {
         0: [
-          { x: 0, y: 0, def: "cairn.root" },
+          { x: 0, y: 0, def: "test.plant" },
           { x: 0, y: 2, def: "dowsing-rod.root" },
         ],
         1: [
@@ -867,7 +873,7 @@ describe("8×4 primitives", () => {
     const ashfall = setup({
       0: [
         { x: 1, y: 0, def: "wick.ember" },
-        { x: 0, y: 0, def: "ashfall.root" },
+        { x: 0, y: 0, def: "test.burn" },
       ],
       1: [{ x: 3, y: 0, def: "wick.ember", face: "down", owner: 0 }],
     });
@@ -879,7 +885,7 @@ describe("8×4 primitives", () => {
   test("slide offers only the far end of each row and column", () => {
     const { state, ids } = setup({
       0: [
-        { x: 1, y: 1, def: "plumb-line.tide" },
+        { x: 1, y: 1, def: "test.slide" },
         { x: 3, y: 1, def: "wick.ember" },
       ],
     });
@@ -909,7 +915,7 @@ describe("8×4 primitives", () => {
     expect(p?.type === "chooseCard" && p.options).toEqual([ids[1], ids[2]]);
     const keeper = setup({
       0: [
-        { x: 0, y: 0, def: "corner-keeper" },
+        { x: 0, y: 0, def: "test.corners" },
         { x: 4, y: 0, def: "wick.ember" },
         { x: 2, y: 0, def: "wick.veil" },
       ],
@@ -951,12 +957,12 @@ describe("8×4 primitives", () => {
         players: [{ ...state.players[0], greatWork: "four-winds" }, state.players[1]],
       } as GameState;
     };
-    // Three corners and eight cards of the nine: 11 of 13.
-    expect(goalProgress(winds(ring), 0)).toEqual({ current: 11, target: 13 });
-    expect(goalProgress(winds([...ring, { x: 4, y: 2, def: "hedge-charm.root" }]), 0)).toEqual({
-      current: 13,
-      target: 13,
-    });
+    const goal = goalOf("four-winds");
+    const target = goal.type === "corners" ? goal.n + goal.size : 0;
+    // Three corners and eight cards, whatever the size asked for.
+    expect(goalProgress(winds(ring), 0)).toEqual({ current: 11, target });
+    const full = [...ring, ...[1, 2, 3, 4].map((x) => ({ x, y: 2, def: "hedge-charm.root" }))];
+    expect(goalProgress(winds(full), 0)).toEqual({ current: target, target });
   });
 });
 

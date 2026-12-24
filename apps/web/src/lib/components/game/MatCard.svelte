@@ -117,6 +117,9 @@
   {/if}
 </span>
 
+<!-- Burned down: a shade over it, and an ember left along its foot. -->
+<span class={["ember", { on: spent }]}></span>
+
 <span class={["sheenbox", { major: up && def && !def.suit && !settings.reduced }]}><i bind:this={sheen}></i></span>
 
 {#if slot.ward}
@@ -220,6 +223,22 @@
     }
   }
 
+  .ember {
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: #07071c38;
+    box-shadow:
+      inset 0 0 0 1.4px #b0683088,
+      inset 0 -7px 9px -5px #ff8a3aa6;
+    opacity: 0;
+    transition: opacity 260ms;
+    pointer-events: none;
+  }
+  .ember.on {
+    opacity: 1;
+  }
+
   .sheenbox {
     position: absolute;
     inset: 1px;
@@ -281,8 +300,8 @@
   /* Reversed: a gilt stud on the shoulder, across from the power. The ports stay clear. */
   .rev {
     position: absolute;
-    left: calc(100% - 9px);
-    top: -9px;
+    left: calc(100% - 10px);
+    top: -8px;
     z-index: 2;
     width: 18px;
     height: 18px;
@@ -342,10 +361,9 @@
     min-width: calc(var(--w) - 6px);
     max-width: calc(var(--w) + 8px);
     padding: 3px 2px;
-    border: 1px solid transparent;
-    border-image: var(--tx-edge-sky);
     border-radius: 3px;
-    background: var(--px-tooth), #0d0918e6;
+    background: #0d0918ec;
+    box-shadow: 0 0 0 1px #c9c0e659;
     font-weight: 600;
     line-height: 1.15;
     text-align: center;
@@ -359,10 +377,10 @@
   .nm {
     top: 71%;
     min-width: 0;
-    max-width: calc(var(--w) + 10px);
+    max-width: calc(var(--w) + 2px);
     padding: 1px 4px;
-    border-image: var(--tx-edge-night);
-    background: var(--px-tooth), #0d0918d9;
+    background: #0d0918d9;
+    box-shadow: 0 0 0 1px #05040c80;
   }
   /* Owner-only suit mark, so same-name variants of different suits stay apart. */
   .smark {

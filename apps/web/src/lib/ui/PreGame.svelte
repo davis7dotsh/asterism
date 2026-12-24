@@ -1,14 +1,16 @@
 <!--
-  Before a game: the room code to share, the two seats and their ready state, your deck, the
-  rules (the host may change them) and one Ready button.
+  Before a game: the room code to share, the two seats facing each other (each a painting of what
+  that player has to build, and whether they are ready), then on the table your deck, the rules
+  (the host may change them) and one Ready button.
 -->
 <script lang="ts">
-  import CardFace from "@asterism/card-art/CardFace.svelte";
   import { getCard } from "@asterism/game";
   import { Result } from "effect";
   import { type DeckChoice, roomUrl } from "@asterism/protocol";
   import DeckPicker from "./DeckPicker.svelte";
   import RulesLine from "./RulesLine.svelte";
+  import Table from "#lib/theme/Table.svelte";
+  import { paintingOf, tintOf } from "#lib/paintings.ts";
   import { loadName, loadSetup, saveName, saveSetup } from "#lib/prefs.ts";
   import { CUSTOM, deckChoice, loadDecks } from "#lib/decks.ts";
   import type { Room } from "#lib/session/room.svelte.ts";
@@ -68,6 +70,7 @@
   let pick = $derived(pickOf(room.deck));
 </script>
 
+<main>
 <div class="pregame">
   <header class="top">
     <div class="room">
@@ -83,46 +86,48 @@
     {/if}
   </header>
 
-  <div class="seats px-divider">
+  <div class="seats">
     {#each [0, 1] as const as seat (seat)}
       {@const info = lobby.seats[seat]}
       {@const present = s.presence.seats[seat]}
-      <section class="seat">
-        <div class="who">
-          <span class={["dot", { on: present }]} title={info ? (present ? "Here" : "Away") : undefined}></span>
-          <h2 class={["ui-h2", "name", { open: !info }]}>{info?.name ?? "Open seat"}</h2>
+      <section class={["seat", { open: !info, ready: info?.ready }]} style:--tint={info ? tintOf(info.greatWork) : undefined}>
+        <!-- A deck stays private: only its win condition is shown. -->
+        {#if info}
+          {#key info.greatWork}<span class="art"><img src={paintingOf(info.greatWork)} alt="" width="480" height="480" /></span>{/key}
+        {/if}
+        <div class="words">
+          <div class="who">
+            <span class={["dot", { on: present }]} title={info ? (present ? "Here" : "Away") : undefined}></span>
+            <h2 class="ui-h2 name">{info?.name ?? "Open seat"}</h2>
+            {#if info}
+              <span class="tag">{[me === seat ? "you" : "", seat === 0 ? "host" : ""].filter(Boolean).join(" · ")}</span>
+              <span class={["state", { on: info.ready }]}>{info.ready ? "Ready" : "Not ready"}</span>
+            {/if}
+          </div>
           {#if info}
-            <span class="tag">{[me === seat ? "you" : "", seat === 0 ? "host" : ""].filter(Boolean).join(" · ")}</span>
-            <span class={["ready", { on: info.ready }]}>{info.ready ? "Ready" : "Not ready"}</span>
+            <p class="ui-desc">{getCard(info.greatWork).text}</p>
+          {:else if me === null}
+            <form class="joinform" onsubmit={join}>
+              <input class="ui-input" bind:value={joinName} placeholder="Your name" maxlength="32" aria-label="Your name" />
+              <button type="submit" class="ui-btn ui-primary" disabled={!!joinIssue}>Take this seat</button>
+            </form>
+          {:else}
+            <p class="ui-desc">Send them the link or the code.</p>
           {/if}
         </div>
-        <!-- One line under the name. A deck stays private: only its win condition is shown. -->
-        {#if info}
-          {@const gw = getCard(info.greatWork)}
-          <div class="goal">
-            <span class="plaque"><CardFace card={gw} size="tiny" width={32} /></span>
-            <p class="ui-desc">{gw.text}</p>
-          </div>
-        {:else if me === null}
-          <form class="joinform" onsubmit={join}>
-            <input class="ui-input" bind:value={joinName} placeholder="Your name" maxlength="32" aria-label="Your name" />
-            <button type="submit" class="ui-btn ui-primary" disabled={!!joinIssue}>Take this seat</button>
-          </form>
-        {:else}
-          <p class="ui-desc goal">Send them the link or the code.</p>
-        {/if}
       </section>
     {/each}
   </div>
+</div>
 
-  <section class="setup">
-    {#if seated}
-      <h2 class="ui-h3">Your deck</h2>
-      <DeckPicker deck={pick.deck} greatWork={pick.greatWork} onchange={changeDeck} />
-    {/if}
+<Table>
+  <div class="head">
+    {#if seated}<h2 class="ui-h2">Your deck</h2>{/if}
     <RulesLine {rules} canChange={me === 0 && lobby.status !== "playing"} onchange={(r) => room.setRules(r)} />
-  </section>
-
+  </div>
+  {#if seated}
+    <DeckPicker deck={pick.deck} greatWork={pick.greatWork} {rules} onchange={changeDeck} />
+  {/if}
   <div class="go">
     {#if seated}
       <button
@@ -137,13 +142,23 @@
       {room.error ?? (me === null && !lobby.seats[1] ? (joinIssue ?? "") : "")}
     </p>
   </div>
-</div>
+</Table>
+</main>
 
 <style>
+  main {
+    display: grid;
+    /* The table goes on to the foot of the window. */
+    grid-template-rows: auto 1fr;
+    min-height: calc(100dvh - 64px);
+    overflow-x: clip;
+  }
   .pregame {
+    box-sizing: border-box;
+    width: 100%;
     max-width: var(--page);
     margin: 0 auto;
-    padding: 0 var(--gutter) var(--sp-7);
+    padding: 0 var(--gutter);
     font-size: var(--fs-body);
   }
   .top {
@@ -192,14 +207,60 @@
   .seats {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: var(--sp-7);
-    padding: 20px 0;
+    gap: var(--sp-5);
+    padding-bottom: 56px;
   }
+  /* A player: the painting of what they have to build, giving out into its own dark ground. */
   .seat {
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1fr);
+    height: 132px;
+    min-width: 0;
+    background: var(--px-sink-night) 0 100% / auto 12px repeat-x, var(--px-tooth), var(--tint);
+    border: 1px solid transparent;
+    border-image: var(--px-edge-gold);
+    border-radius: var(--radius);
+  }
+  .seat.ready {
+    border-image: var(--px-edge-good);
+  }
+  .seat.open {
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--px-tooth), #0c0a20b0;
+    border-image: var(--px-edge-gold-soft);
+  }
+  .art {
+    min-height: 0;
+    overflow: clip;
+    border-radius: 3px 0 0 3px;
+    mask-image: linear-gradient(90deg, #000 66%, #0000);
+  }
+  .art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: settle 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  @keyframes settle {
+    from {
+      transform: scale(1.25);
+      opacity: 0;
+    }
+  }
+  .words {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: var(--sp-2);
     min-width: 0;
+    padding: 0 var(--sp-5) 0 var(--sp-3);
+  }
+  .open .words {
+    padding-left: var(--sp-5);
+  }
+  .words .ui-desc {
+    min-height: 2lh;
   }
   .who {
     display: flex;
@@ -213,7 +274,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .name.open {
+  .open .name {
     color: var(--ink-dim);
   }
   /* A status light scribbled in with the point: dim while the seat is away. */
@@ -239,45 +300,41 @@
     font-size: var(--fs-small);
     color: var(--ink-dim);
   }
-  .ready {
+  .state {
     flex: none;
     margin-left: auto;
     font-size: var(--fs-body);
     font-weight: 500;
     color: var(--ink-dim);
   }
-  .ready.on {
+  .state.on {
     color: var(--good);
   }
-  /* Every seat's second line is the same height, whatever it holds. */
-  .goal,
   .joinform {
     display: flex;
     align-items: center;
     gap: var(--sp-3);
-    min-height: 46px;
-  }
-  .plaque {
-    flex: none;
-    width: 32px;
+    min-height: 2lh;
   }
   .joinform input {
     flex: 1;
   }
-  .setup {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-3);
-    padding: 20px 0;
-    border-top: 1px solid transparent;
-    border-bottom: 1px solid transparent;
-    border-image: var(--px-rule-y);
+  .head {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--sp-6);
+    padding-bottom: var(--sp-3);
+  }
+  .head > :global(.line) {
+    justify-self: end;
+    max-width: 100%;
   }
   .go {
     display: flex;
     align-items: center;
     gap: var(--sp-5);
-    padding-top: 20px;
+    padding-top: var(--sp-3);
     min-height: 52px;
   }
   .readyup {
@@ -304,10 +361,30 @@
   .problem {
     min-height: 20px;
   }
+  @media (max-width: 600px) {
+    .head {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--sp-1);
+    }
+    .head > :global(.line) {
+      justify-self: start;
+    }
+  }
   @media (max-width: 820px) {
     .seats {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--sp-5);
+      gap: var(--sp-3);
+      padding-bottom: 48px;
+    }
+    .seat {
+      grid-template-columns: 96px minmax(0, 1fr);
+      height: 118px;
+    }
+    .words {
+      padding-right: var(--sp-3);
+    }
+    .name {
+      font-size: 24px;
     }
     .top {
       flex-direction: column;

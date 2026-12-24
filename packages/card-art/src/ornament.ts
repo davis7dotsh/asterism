@@ -57,13 +57,13 @@ const stops = (a: number, b: number, step: number) => {
 const DESIGNS: Record<Scheme["pattern"], (a: OrnamentArea) => Drawing> = {
   // Ember: a hedge of flame along the top, and tongues licking up the sides from the hearth.
   ember: ({ top, side: [y0, y1] }) => {
-    const y = top + 12.5;
+    const y = top + 11;
     const row = [
-      [14, 12.5, 3.4, -1],
-      [23.5, 9, 2.8, 1.4],
-      [32, 11, 3, -1],
+      [14, 11, 3.2, -1],
+      [23.5, 8, 2.7, 1.4],
+      [32, 9.8, 2.9, -1],
       [41, 7.5, 2.6, 1.2],
-      [49.5, 9, 2.6, -0.8],
+      [49.5, 7.8, 2.5, -0.8],
       [58, 6, 2.2, 1],
       [66, 7, 2.1, -0.6],
       [73.5, 4.5, 1.8, 0.6],
@@ -122,7 +122,12 @@ const DESIGNS: Record<Scheme["pattern"], (a: OrnamentArea) => Drawing> = {
     const xs = [14, 23, 32, 41, 50, 59, 67.5, 75];
     const ys = stops(y0, y1, 8.5);
     const run = xs
-      .map((x, i) => `${i ? "S" : "C10 9 12 10"} ${n1(x - 3)} ${y + (i % 2 ? 3 : -2)} ${x} ${y}`)
+      .map((x, i) => {
+        const sag = (k: number) => y + (k % 2 ? 3 : -2);
+        // Out of each leaf node the way it came in, so the vine never kinks.
+        const out = i ? `${xs[i - 1]! + 3} ${2 * y - sag(i - 1)}` : `10 ${top + 9}`;
+        return `C${out} ${n1(x - 3)} ${sag(i)} ${x} ${y}`;
+      })
       .join("");
     const climb = ys
       .map((v, i) => `Q${i % 2 ? 9.6 : 16.2} ${n1(v)} 13 ${n1(v + (y1 - y0) / ys.length / 2)}`)

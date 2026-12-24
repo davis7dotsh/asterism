@@ -284,6 +284,8 @@ export const RulesConfig = Schema.Struct({
    * Optional on the wire so states saved before it existed still decode.
    */
   sigilCap: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
+  /** Effects bring no card into a hand that already holds this many. 0 = no limit. */
+  handLimit: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   /**
    * Resonance: the last card of an invoked path of at least this many cards resolves a second time,
    * harm excepted. 0 = never.
@@ -293,7 +295,7 @@ export const RulesConfig = Schema.Struct({
   soloInvokes: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   /** Whether each player may, before anything else on their first turn, redraw their hand. */
   mulligan: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  /** Offering: once per turn, put two cards from hand under your deck to play one more card. */
+  /** Offering: once per turn, while clearly behind, two hand cards go under your deck for one more play. */
   offering: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 export type RulesConfig = typeof RulesConfig.Type;
@@ -509,7 +511,14 @@ const ev = <const Tag extends string, const F extends Schema.Struct.Fields>(tag:
   Schema.Struct({ type: Schema.Literal(tag), ...fields });
 
 /** Why a queued effect did nothing. */
-export const SkipReason = Schema.Literals(["condition", "noTarget", "declined", "gone", "warded"]);
+export const SkipReason = Schema.Literals([
+  "condition",
+  "noTarget",
+  "declined",
+  "gone",
+  "warded",
+  "handFull",
+]);
 export type SkipReason = typeof SkipReason.Type;
 
 /**

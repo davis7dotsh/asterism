@@ -28,9 +28,11 @@ export {
   type PaintedResolver,
   type RenderOptions,
   cardKey,
+  cardLayers,
   paintedName,
   renderArt,
   renderCard,
   schemeOf,
 } from "./render.ts";
+export { FONT } from "./text.ts";
 export { SYMBOL_NAMES, type SymbolName, renderSymbol } from "./symbols.ts";

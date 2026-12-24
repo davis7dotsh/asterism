@@ -1,3 +1,4 @@
+import { OFFERING_GAP } from "./config.ts";
 import type { CardDef } from "./schema.ts";
 
 /** One keyword and its one-sentence definition, as the rules engine plays it (v0 defaults). */
@@ -89,7 +90,7 @@ const ENTRIES = [
   ),
   entry(
     "Offering",
-    "Once per turn, put two cards from your hand under your deck to play one more card.",
+    `Once per turn, while your opponent has at least ${OFFERING_GAP} more face-up cards than you, put two cards from your hand under your deck to play one more card.`,
     /offering/i,
   ),
   entry(
@@ -137,6 +138,11 @@ const ENTRIES = [
     "Search",
     "Look through your deck for a card that matches, put it into your hand, then shuffle your deck.",
     /\bsearch/i,
+  ),
+  entry(
+    "Full hand",
+    "While you hold 8 or more cards, effects bring you no others; the card you draw as your turn starts still comes.",
+    /\bdraw|\bsearch|into your hand/i,
   ),
   entry(
     "Tag",

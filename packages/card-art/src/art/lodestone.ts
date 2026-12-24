@@ -557,8 +557,9 @@ export const lodestone: ArtPiece = {
         patches: 8,
       }) +
       // Focused luminous suit halo behind the dark angular lodestone and narrow pull gap (muted so it's never a bright blob).
-      k.glow(cx - 2, 62, 60, k.suit.haze, 0.5) +
-      k.glow(74, 100, 22, k.suit.haze, 0.34) +
+      k.glow(cx - 2, 62, 82, k.suit.bright, 0.7) +
+      k.glow(cx - 2, 60, 66, k.suit.haze, 0.95) +
+      k.glow(74, 100, 28, k.suit.haze, 0.5) +
       // 2. Quiet dark wooden tabletop at the base.
       k.fill(
         tableD,
@@ -591,8 +592,8 @@ export const lodestone: ArtPiece = {
           [48, 30],
           [74, 45],
           [
-            [0, iron.lit],
-            [0.5, iron.mid],
+            [0, iron.glint],
+            [0.5, iron.lit],
             [1, iron.shadow],
           ],
         ),
@@ -615,8 +616,8 @@ export const lodestone: ArtPiece = {
           [38, 52],
           [66, 58],
           [
-            [0, iron.lit],
-            [0.48, iron.mid],
+            [0, iron.glint],
+            [0.48, iron.lit],
             [1, iron.shadow],
           ],
         ),

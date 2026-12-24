@@ -25,7 +25,7 @@ vp run @asterism/card-art#sheet -- --painted wick    # the painted cards at the 
 - `PAINT_ENGINE=/path/to/painter.ts` paints with another build of the painter, for trying a change to it beside the current one (use `--out` to keep the results apart).
 - `--look <dir>` also writes PNGs to look at: `<name>.ref.png` (your reference as the painter sees it), `<name>.png` (the painting), `<name>.crop.png` (the focal area at twice the size: judge paint quality here), `<name>.mat.png` (the whole picture at 120px: judge the read here), and the three hint layers.
 - `sheet -- --painted` writes `painted/<card id>.png` and `@2x.png` (one card at 72, 107, 140, 250 and 420px wide) and `painted/all-107.png`, `all-140.png` (every painted card at mat size). Set `SHEET_OUT` to a scratch folder.
-- A variant takes 11 to 14 seconds to paint (about 3,500 to 11,000 strokes); the 8 pilot variants take 1 minute 50, the whole set of 56 about 13 minutes. It is one process and one browser: do not start more than two runs at once.
+- A variant takes 11 to 14 seconds to paint (about 3,500 to 11,000 strokes); the 8 pilot variants take 1 minute 50, the whole set of 87 about 20 minutes. It is one process and one browser: do not start more than two runs at once.
 - The same reference always gives the same painting: the seed is the art id and the scheme.
 
 Always look at four images before you call a piece done: `.ref.png`, `.crop.png`, `.mat.png` and the card sheet. A piece that only works at full size has failed.
@@ -34,7 +34,7 @@ Always look at four images before you call a piece done: `.ref.png`, `.crop.png`
 
 `reference: (k) => ({ picture, salience, direction, crisp, specks })`, beside `draw` in the piece's file. Everything is SVG in the same art units as `draw`: the 160×240 box, subject inside y 20..220.
 
-**The picture must cover `k.view`**: x from -40 to 200, y from 0 to 240. That is the art box plus 40 units of bleed on each side, because the art window is nearly square and shows more width than the box has. `k.sky()` fills it for you; a floor, sea or table must run the full width (`k.view.x` to `k.view.x + k.view.w`). The subject stays where the drawn art has it. What is seen at the default layout is about x -20..180, y 20..220.
+**The picture must cover `k.view`**: x from -40 to 200, y from 0 to 240. That is the art box plus 40 units of bleed on each side, because the art window is nearly square and shows more width than the box has. `k.sky()` fills it for you; a floor, sea or table must run the full width (`k.view.x` to `k.view.x + k.view.w`). The subject stays where the drawn art has it. What a card shows is narrower: about x 2..158, y 20..220, and the ports cover a little more at mid height, so nothing the piece depends on belongs outside x 10..150.
 
 Move the path strings `draw` and `reference` share out to module scope, so the two can never drift apart. Then build the picture back to front:
 

@@ -2,8 +2,8 @@
  * What the table sounds like: a quiet reading room at night. Plucked gut strings, paper, chalk,
  * a low bell, glass. No files are loaded; three layers, each only knowing the one before it:
  *
- *   samples   short sounds worked out once as plain numbers (a string is a real string model, a
- *             bell is its own partials), so playing one costs a single buffer source
+ *   samples   short sounds worked out once as plain numbers (`samples.ts`), so playing one costs
+ *             a single buffer source
  *   score     a cue in, notes out: which samples, when, how loud. No audio in it
  *   desk      WebAudio: voices, room, compressor, volume
  *
@@ -14,404 +14,9 @@ import { toStore } from "svelte/store";
 import type { EffectKind } from "@asterism/game";
 import type { Cue, CueBus } from "./cues.ts";
 import { settings } from "./settings.svelte.ts";
-import { type Rand, rng } from "#lib/theme/pencil.ts";
-
-// ---------------------------------------------------------------------------
-// Samples
-// ---------------------------------------------------------------------------
-
-const TAU = Math.PI * 2;
-const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
-const blank = (rate: number, secs: number) => new Float32Array(Math.ceil(rate * secs));
-
-/** Loudest point at 1, so only the score decides how loud anything is, and both ends at silence. */
-const finish = (x: Float32Array, rate: number, tail = 0.03) => {
-  let peak = 0;
-  for (const v of x) peak = Math.max(peak, Math.abs(v));
-  const fade = Math.min(x.length, Math.ceil(rate * tail));
-  const lead = Math.min(x.length, Math.ceil(rate * 0.0008));
-  const out = new Float32Array(x.length);
-  for (let i = 0; i < x.length; i++) out[i] = x[i]! / (peak || 1);
-  for (let i = 0; i < lead; i++) out[i]! *= i / lead;
-  for (let i = 0; i < fade; i++) {
-    const t = i / fade;
-    out[x.length - 1 - i]! *= t * t * (3 - 2 * t);
-  }
-  return out;
-};
-
-type Layer = {
-  readonly x: Float32Array;
-  readonly gain: number;
-  /** Seconds in. */
-  readonly at?: number;
-};
-const layered = (rate: number, secs: number, layers: ReadonlyArray<Layer>) => {
-  const out = blank(rate, secs);
-  for (const { x, gain, at = 0 } of layers) {
-    const from = Math.round(at * rate);
-    for (let i = 0; i < x.length && from + i < out.length; i++) out[from + i]! += x[i]! * gain;
-  }
-  return finish(out, rate);
-};
-
-/**
- * A plucked string (Karplus-Strong): a burst of noise run round a loop one period long, losing
- * its top a little each time round. `bright` is how hard the finger is, `ring` how long the
- * string takes to die, `body` how much of the wooden box answers.
- */
-const pluck = (
-  rate: number,
-  freq: number,
-  { secs = 1.7, ring = 1.6, bright = 0.45, body = 0.35, seed = 1 } = {},
-) => {
-  const r = rng(seed * 977 + Math.round(freq));
-  const period = rate / freq - 0.5;
-  // The loop is whole samples plus a part of one, by all-pass, so high notes stay in tune.
-  const N = Math.floor(period - 0.1);
-  const frac = period - N;
-  const c = (1 - frac) / (1 + frac);
-  const loss = 10 ** (-3 / (freq * ring));
-  const line = new Float32Array(N);
-  let soft = 0;
-  for (let i = 0; i < N; i++) {
-    soft += (r() * 2 - 1 - soft) * bright;
-    line[i] = soft;
-  }
-  // Plucked a fifth of the way along: that harmonic and its multiples are missing.
-  const pick = Math.max(1, Math.floor(N * 0.19));
-  const burst = line.map((v, i) => v - 0.9 * line[(i - pick + N) % N]!);
-  const mean = burst.reduce((a, b) => a + b, 0) / N;
-  for (let i = 0; i < N; i++) line[i] = burst[i]! - mean;
-
-  const out = blank(rate, secs);
-  let [last, apIn, apOut] = [0, 0, 0];
-  for (let i = 0, k = 0; i < out.length; i++) {
-    const v = line[k]!;
-    out[i] = v;
-    const low = (v + last) * 0.5 * loss;
-    last = v;
-    apOut = c * low + apIn - c * apOut;
-    apIn = low;
-    line[k] = apOut;
-    k = (k + 1) % N;
-  }
-  if (!body) return finish(out, rate, 0.25);
-  // The box: three soft resonances of a small lyre.
-  return layered(rate, secs, [
-    { x: finish(out, rate, 0.25), gain: 1 },
-    ...[196, 392, 587].map((f) => ({
-      x: finish(band(rate, out, f, f, 2.2), rate, 0.25),
-      gain: body * 0.5,
-    })),
-  ]);
-};
-
-/** Two-pole band-pass over `x`, its centre sliding from `f0` to `f1`. */
-const band = (rate: number, x: Float32Array, f0: number, f1: number, q: number) => {
-  const k = 1 / q;
-  const step = 32;
-  const slide = (f1 / f0) ** (step / x.length);
-  const out = new Float32Array(x.length);
-  let [f, a, b] = [f0, 0, 0];
-  for (let from = 0; from < x.length; from += step, f *= slide) {
-    const g = Math.tan((Math.PI * Math.min(f, rate * 0.45)) / rate);
-    const h = 1 / (1 + g * (g + k));
-    const to = Math.min(x.length, from + step);
-    for (let i = from; i < to; i++) {
-      const v1 = h * (a + g * (x[i]! - b));
-      const v2 = b + g * v1;
-      a = 2 * v1 - a;
-      b = 2 * v2 - b;
-      out[i] = v1 * k;
-    }
-  }
-  return out;
-};
-
-const hiss = (rate: number, secs: number, r: Rand) => blank(rate, secs).map(() => r() * 2 - 1);
-
-/** Something rigid struck once: each partial is [ratio, level, seconds to fade by 60 dB]. */
-const struck = (
-  rate: number,
-  base: number,
-  partials: ReadonlyArray<readonly [number, number, number]>,
-  secs: number,
-  soft = 0.001,
-) => {
-  const out = blank(rate, secs);
-  for (const [ratio, level, t60] of partials) {
-    const w = (TAU * base * ratio) / rate;
-    if (w > Math.PI * 0.9) continue;
-    // A decaying sine as a two-term recurrence: no trigonometry per sample.
-    const d = 10 ** (-3 / (t60 * rate));
-    const [k1, k2] = [2 * d * Math.cos(w), -d * d];
-    let y1 = level * d * Math.sin(w);
-    let y2 = 0;
-    for (let i = 0; i < out.length; i++) {
-      out[i]! += y1;
-      const y = k1 * y1 + k2 * y2;
-      y2 = y1;
-      y1 = y;
-    }
-  }
-  const lead = soft * rate;
-  return finish(
-    out.map((v, i) => v * Math.min(1, i / lead)),
-    rate,
-    0.2,
-  );
-};
-
-/** Paper or cloth moving: noise in a band that slides, swelling and dying as the hand does. */
-const brush = (
-  rate: number,
-  secs: number,
-  f0: number,
-  f1: number,
-  { q = 0.9, peak = 0.35, seed = 1, rough = 0.35 } = {},
-) => {
-  const r = rng(seed * 7919);
-  const x = band(rate, hiss(rate, secs, r), f0, f1, q);
-  // The nap of the paper catches unevenly: a slow random wobble in how loud it is.
-  let [grip, to] = [1, 1];
-  return finish(
-    x.map((v, i) => {
-      const t = i / x.length;
-      if (i % Math.round(rate * 0.004) === 0) to = 1 - rough * 2 * r();
-      grip += (to - grip) * 0.02;
-      const env =
-        t < peak ? Math.sin((t / peak) * (Math.PI / 2)) ** 2 : ((1 - t) / (1 - peak)) ** 2;
-      return v * env * grip;
-    }),
-    rate,
-    0.01,
-  );
-};
-
-/** A scatter of tiny dry ticks: riffled edges, chalk on slate, embers. `density(t)` is ticks a second. */
-const grains = (
-  rate: number,
-  secs: number,
-  density: (t: number) => number,
-  { freq = 3000, spread = 0.5, q = 2, tick = 0.004, seed = 1 } = {},
-) => {
-  const r = rng(seed * 104729);
-  const out = blank(rate, secs);
-  for (let t = 0; t < secs - tick * 3;) {
-    const f = freq * (1 + spread * (r() * 2 - 1));
-    const x = band(rate, hiss(rate, tick * 3, r), f, f, q);
-    const level = 0.3 + 0.7 * r() ** 2;
-    const from = Math.round(t * rate);
-    for (let i = 0; i < x.length && from + i < out.length; i++)
-      out[from + i]! += x[i]! * level * Math.exp(-i / (tick * rate));
-    t += (0.4 + 1.2 * r()) / Math.max(1, density(t / secs));
-  }
-  return finish(out, rate, 0.01);
-};
-
-/** A soft low thud: a skin whose pitch drops as it settles. */
-const thud = (rate: number, from: number, to: number, secs: number) => {
-  let phase = 0;
-  return finish(
-    blank(rate, secs).map((_, i) => {
-      const t = i / rate;
-      phase += (TAU * (to + (from - to) * Math.exp(-t * 38))) / rate;
-      return Math.sin(phase) * Math.exp((-6.9 * t) / secs) * Math.min(1, t / 0.003);
-    }),
-    rate,
-  );
-};
-
-/** A bow drawn across two low strings: grows out of nothing and is let go. */
-const swell = (rate: number, secs: number) => {
-  const r = rng(31);
-  const phases = Array.from({ length: 16 }, () => r() * TAU);
-  return layered(rate, secs, [
-    {
-      gain: 1,
-      x: blank(rate, secs).map((_, i) => {
-        const t = i / rate;
-        const u = t / secs;
-        const env = u < 0.62 ? (u / 0.62) ** 2 : ((1 - u) / 0.38) ** 1.6;
-        let v = 0;
-        for (let h = 1; h <= 8; h++) {
-          // The bow opens the tone as it presses.
-          const lit = Math.exp(-h * (1.1 - 0.75 * env));
-          v += Math.sin(TAU * 73.42 * h * t + phases[h - 1]!) * lit;
-          v += Math.sin(TAU * 110.2 * h * t + phases[h + 7]!) * lit * 0.6;
-        }
-        return v * env;
-      }),
-    },
-    { gain: 0.14, x: brush(rate, secs, 500, 2600, { peak: 0.62, q: 0.7, seed: 5 }) },
-  ]);
-};
-
-// A church bell's partials, with the minor third that makes it a bell; and thin glass.
-const BELL = [
-  [0.5, 0.5, 2.6],
-  [1, 0.9, 2.2],
-  [1.003, 0.35, 2.1],
-  [1.19, 0.42, 1.5],
-  [1.5, 0.3, 1.1],
-  [2, 0.55, 1],
-  [2.67, 0.16, 0.6],
-  [3.01, 0.12, 0.45],
-  [4.1, 0.06, 0.3],
-] as const;
-const GLASS = [
-  [1, 1, 1.1],
-  [1.002, 0.4, 1],
-  [2.76, 0.32, 0.55],
-  [5.4, 0.12, 0.28],
-  [8.93, 0.04, 0.12],
-] as const;
-const WOOD = [
-  [1, 1, 0.09],
-  [1.62, 0.6, 0.06],
-  [2.41, 0.35, 0.04],
-  [4.2, 0.15, 0.02],
-] as const;
-
-/** Every sound there is, by name. Names with a number are tuned to that MIDI note. */
-const SAMPLES = {
-  string: (rate: number, midi: number) => pluck(rate, hz(midi)),
-  /** The same string under a harder finger, for when the path is played for real. */
-  firm: (rate: number, midi: number) =>
-    pluck(rate, hz(midi), { secs: 2.2, ring: 2.3, bright: 0.72, body: 0.5, seed: 2 }),
-  /** Stopped by the palm. */
-  damped: (rate: number, midi: number) =>
-    pluck(rate, hz(midi), { secs: 0.3, ring: 0.22, bright: 0.25, body: 0.6, seed: 3 }),
-  bell: (rate: number, midi: number) =>
-    layered(rate, 2.8, [
-      { x: struck(rate, hz(midi), BELL, 2.8, 0.004), gain: 1 },
-      { x: brush(rate, 0.03, 900, 500, { peak: 0.1 }), gain: 0.07 },
-    ]),
-  glass: (rate: number, midi: number) => struck(rate, hz(midi), GLASS, 1.2, 0.0025),
-  tick: (rate: number, take: number) =>
-    brush(rate, 0.016, 2300, 1700, { peak: 0.2, seed: 40 + take }),
-  lift: (rate: number, take: number) =>
-    brush(rate, 0.13, 480, 1700, { peak: 0.55, seed: 50 + take }),
-  drop: (rate: number, take: number) =>
-    brush(rate, 0.16, 1500, 380, { peak: 0.25, seed: 60 + take }),
-  fly: (rate: number, take: number) =>
-    brush(rate, 0.3, 420, 1100, { peak: 0.55, q: 0.7, seed: 70 + take }),
-  slide: (rate: number, take: number) =>
-    brush(rate, 0.42, 320, 560, { peak: 0.6, q: 0.8, rough: 0.55, seed: 80 + take }),
-  /** A stiff card set down flat: its edge, then the table under it. */
-  tap: (rate: number, take: number) =>
-    layered(rate, 0.16, [
-      { x: thud(rate, 170, 92, 0.13), gain: 1 },
-      { x: brush(rate, 0.035, 2600, 900, { peak: 0.08, seed: 90 + take }), gain: 0.42 },
-      { x: struck(rate, 310, WOOD, 0.1), gain: 0.18 },
-    ]),
-  snap: (rate: number, take: number) =>
-    layered(rate, 0.05, [
-      { x: brush(rate, 0.02, 3400, 1500, { peak: 0.06, seed: 100 + take }), gain: 1 },
-      { x: struck(rate, 700, WOOD, 0.05), gain: 0.25 },
-    ]),
-  /** A thumb run down the edge of a pack. */
-  riffle: (rate: number, take: number) =>
-    layered(rate, 0.15, [
-      {
-        x: grains(rate, 0.12, (t) => 90 + 110 * t, {
-          freq: 2300,
-          q: 1.2,
-          tick: 0.0035,
-          seed: 110 + take,
-        }),
-        gain: 1,
-      },
-      { x: brush(rate, 0.15, 900, 1500, { peak: 0.7, seed: 111 + take }), gain: 0.4 },
-    ]),
-  chalk: (rate: number, take: number) =>
-    layered(rate, 0.2, [
-      { x: struck(rate, 420, WOOD, 0.05), gain: 0.3 },
-      {
-        x: grains(rate, 0.17, (t) => 420 - 330 * t, {
-          freq: 3000,
-          spread: 0.3,
-          q: 1.6,
-          tick: 0.0025,
-          seed: 120 + take,
-        }),
-        gain: 1,
-      },
-      { x: brush(rate, 0.16, 2600, 3300, { peak: 0.3, q: 1.6, seed: 121 + take }), gain: 0.5 },
-    ]),
-  knock: (rate: number) =>
-    layered(rate, 0.2, [
-      { x: struck(rate, 138, WOOD, 0.12), gain: 1 },
-      { x: struck(rate, 131, WOOD, 0.12), gain: 0.7, at: 0.075 },
-    ]),
-  /** Harm: a slack low string struck hard, and paper torn over it. */
-  strike: (rate: number, take: number) =>
-    layered(rate, 0.8, [
-      {
-        x: pluck(rate, 73.4, { secs: 0.75, ring: 0.7, bright: 0.85, body: 0.4, seed: 7 }).map((v) =>
-          Math.tanh(v * 2.6),
-        ),
-        gain: 0.62,
-      },
-      { x: thud(rate, 210, 55, 0.4), gain: 0.95 },
-      {
-        x: brush(rate, 0.24, 2600, 420, { peak: 0.06, q: 0.6, rough: 0.9, seed: 130 + take }),
-        gain: 0.5,
-      },
-    ]),
-  /** Something torn across, then its embers. */
-  tear: (rate: number, take: number) =>
-    layered(rate, 1.1, [
-      { x: thud(rate, 150, 46, 0.5), gain: 0.9 },
-      {
-        x: grains(rate, 0.3, (t) => 520 - 380 * t, {
-          freq: 1900,
-          spread: 0.7,
-          q: 0.9,
-          tick: 0.004,
-          seed: 140 + take,
-        }),
-        gain: 0.8,
-      },
-      {
-        x: brush(rate, 0.32, 900, 2900, { peak: 0.2, q: 0.7, rough: 0.9, seed: 141 + take }),
-        gain: 0.42,
-      },
-      {
-        x: grains(rate, 0.8, (t) => 46 * (1 - t) ** 2 + 3, {
-          freq: 2600,
-          spread: 0.6,
-          q: 3,
-          tick: 0.003,
-          seed: 142 + take,
-        }),
-        gain: 0.2,
-        at: 0.25,
-      },
-    ]),
-  /** A ward giving way: thin glass, out of tune with itself, in pieces. */
-  shatter: (rate: number, take: number) => {
-    const r = rng(150 + take);
-    return layered(rate, 1.2, [
-      { x: struck(rate, 554, GLASS, 0.9), gain: 0.75 },
-      { x: struck(rate, 587, GLASS, 0.9), gain: 0.6 },
-      ...Array.from({ length: 9 }, (_, i) => ({
-        x: struck(rate, 1300 + 2600 * r(), GLASS, 0.35).map((v) => v * v * v),
-        gain: 0.4 * (1 - i / 11),
-        at: 0.03 + 0.4 * r() ** 1.5,
-      })),
-    ]);
-  },
-  swell: (rate: number) => swell(rate, 0.5),
-  /** Air through a door left open. */
-  breath: (rate: number, take: number) =>
-    brush(rate, 0.6, 300, 900, { peak: 0.7, q: 0.6, seed: 160 + take }),
-};
-type SampleName = keyof typeof SAMPLES;
-const TUNED: ReadonlySet<SampleName> = new Set(["string", "firm", "damped", "bell", "glass"]);
-/** Untuned sounds are drawn a few times over, so two in a row are never the same. */
-const TAKES = 3;
+import { SAMPLES, type SampleName, TAKES, TUNED } from "./samples.ts";
+import type { Drawn, Wanted } from "./samples.worker.ts";
+import type { Rand } from "#lib/theme/pencil.ts";
 
 // ---------------------------------------------------------------------------
 // Score
@@ -496,7 +101,7 @@ const IMPACT: Record<EffectKind, (lift: number, n: number) => ReadonlyArray<Note
 export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
   switch (cue.t) {
     case "hover":
-      return [{ sample: "tick", gain: 0.1, wet: 0.05 }];
+      return [{ sample: "tick", gain: 0.16, wet: 0.05 }];
     case "pick":
       return [{ sample: "lift", gain: 0.13, wet: 0.08 }];
     case "turnCard":
@@ -510,7 +115,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
       return [{ sample: "knock", gain: 0.34, wet: 0.1 }];
     case "trace":
       return cue.shorter
-        ? [{ sample: "damped", midi: degree(cue.n - 1), gain: 0.14, pan: across(cue.n - 1) }]
+        ? [{ sample: "damped", midi: degree(cue.n - 1), gain: 0.1, pan: across(cue.n - 1) }]
         : [
             {
               sample: "string",
@@ -561,7 +166,7 @@ export const score = (cue: Cue, was: Memory): ReadonlyArray<Note> => {
         at: (n.at ?? 0) + (cue.index >= 0 ? 0.03 : 0),
       }));
     case "fizzle":
-      return [{ sample: "damped", midi: 50, gain: 0.24 }];
+      return [{ sample: "damped", midi: 50, gain: 0.16 }];
     case "echo":
       return [0, 1, 2].map((i) => ({
         sample: "string" as const,
@@ -790,74 +395,6 @@ const THROTTLE: Partial<Record<Cue["t"], number>> = {
 /** Steps of a path never fall closer than this, so an instant invoke is still a rolled chord. */
 const STEP_GAP = 0.045;
 
-/** The room: a small one, wooden, its top end soaked up by the books. */
-const roomOf = (ctx: BaseAudioContext) => {
-  const secs = 1.6;
-  const buffer = ctx.createBuffer(2, Math.ceil(ctx.sampleRate * secs), ctx.sampleRate);
-  for (const ch of [0, 1]) {
-    const r = rng(700 + ch);
-    const x = buffer.getChannelData(ch);
-    let low = 0;
-    let sum = 0;
-    for (let i = 0; i < x.length; i++) {
-      const t = i / ctx.sampleRate;
-      // The echo darkens as it goes.
-      low += (r() * 2 - 1 - low) * (0.08 + 0.5 * Math.exp(-t * 5));
-      x[i] = low * Math.exp((-6.9 * t) / secs) * Math.min(1, t / 0.012);
-    }
-    for (const [ms, g] of [
-      [11, 0.5],
-      [19, -0.36],
-      [31, 0.27],
-      [47, -0.18],
-    ] as const)
-      x[Math.round(((ms + ch * 2.3) / 1000) * ctx.sampleRate)]! += g * 0.5;
-    for (const v of x) sum += v * v;
-    const k = 1 / Math.sqrt(sum || 1);
-    for (let i = 0; i < x.length; i++) x[i]! *= k;
-  }
-  const node = ctx.createConvolver();
-  node.normalize = false;
-  node.buffer = buffer;
-  return node;
-};
-
-/** Air in the room and a very low open fifth, in a loop with no seam: every wave in it fits it whole. */
-const airOf = (ctx: BaseAudioContext) => {
-  const secs = 12;
-  const n = ctx.sampleRate * secs;
-  const buffer = ctx.createBuffer(2, n, ctx.sampleRate);
-  const lap = Math.floor(ctx.sampleRate * 1.5);
-  for (const ch of [0, 1]) {
-    const r = rng(800 + ch);
-    let [a, b] = [0, 0];
-    const raw = blank(1, n + lap).map(() => {
-      a += (r() * 2 - 1 - a) * 0.03;
-      b += (a - b) * 0.2;
-      return b * 3.2;
-    });
-    const x = buffer.getChannelData(ch);
-    for (let i = 0; i < n; i++) {
-      const t = i / ctx.sampleRate;
-      const w = Math.min(1, i / lap);
-      const air = i < lap ? raw[i]! * Math.sqrt(w) + raw[n + i]! * Math.sqrt(1 - w) : raw[i]!;
-      const hum = [73.5, 110, 147, 220].reduce(
-        (v, f, k) =>
-          v +
-          Math.sin(TAU * f * t + ch * k) *
-            (0.1 / (k + 1)) *
-            (1 + 0.6 * Math.sin((TAU * (k + 1 + ch) * t) / secs)),
-        0,
-      );
-      x[i] = air + hum;
-    }
-  }
-  const node = ctx.createBufferSource();
-  node.buffer = buffer;
-  node.loop = true;
-  return node;
-};
-
 /** Straight up to 0.7, then bent over: nothing leaves above 0.97 however many cues pile up. */
 const limiter = (ctx: BaseAudioContext) => {
   const node = ctx.createWaveShaper();
@@ -873,7 +410,10 @@ const limiter = (ctx: BaseAudioContext) => {
   return { into, out: node };
 };
 
-/** Mixing desk on any audio context, live or offline (the offline one is how the sounds are checked). */
+/**
+ * Mixing desk on any audio context, live or offline (the offline one is how the sounds are
+ * checked). A sample it has not been given with `store` is worked out the moment it is wanted.
+ */
 export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Rand } = {}) => {
   const rate = ctx.sampleRate;
   const master = ctx.createGain();
@@ -886,7 +426,8 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   const limit = limiter(ctx);
   const dry = ctx.createGain();
   const wet = ctx.createGain();
-  const room = roomOf(ctx);
+  const room = ctx.createConvolver();
+  room.normalize = false;
   // The compressor makes up the level it takes away; this puts quiet sounds back where they were.
   dry.gain.value = 0.72;
   wet.gain.value = 0.72;
@@ -896,15 +437,20 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   limit.out.connect(master).connect(ctx.destination);
 
   const drawn = new Map<string, AudioBuffer>();
-  const bufferOf = (name: SampleName, midi: number | undefined) => {
-    const pick = TUNED.has(name) ? (midi ?? 62) : Math.floor(rand() * TAKES);
-    const key = `${name}:${pick}`;
-    const had = drawn.get(key);
-    if (had) return had;
-    const x = SAMPLES[name](rate, pick);
+  const store = (name: SampleName, pick: number, x: Float32Array) => {
     const buffer = ctx.createBuffer(1, x.length, rate);
     buffer.getChannelData(0).set(x);
-    drawn.set(key, buffer);
+    drawn.set(`${name}:${pick}`, buffer);
+    return buffer;
+  };
+  const drawnOr = (name: SampleName, pick: number) =>
+    drawn.get(`${name}:${pick}`) ?? store(name, pick, SAMPLES[name](rate, pick));
+  /** The room and its air are heard with both ears: takes 0 and 1. */
+  const both = (name: "room" | "air") => {
+    const [l, r] = [drawnOr(name, 0), drawnOr(name, 1)];
+    const buffer = ctx.createBuffer(2, l.length, rate);
+    buffer.getChannelData(0).set(l.getChannelData(0));
+    buffer.getChannelData(1).set(r.getChannelData(0));
     return buffer;
   };
 
@@ -916,7 +462,8 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   let voices: Voice[] = [];
 
   const sound = (n: Note, when: number) => {
-    const buffer = bufferOf(n.sample, n.midi);
+    const pick = TUNED.has(n.sample) ? (n.midi ?? 62) : Math.floor(rand() * TAKES);
+    const buffer = drawnOr(n.sample, pick);
     // Nobody plucks the same way twice. Tuned notes only waver by a few cents.
     const loose = TUNED.has(n.sample) ? 0.0025 : 0.05;
     const speed = (n.rate ?? 1) * (1 + (rand() * 2 - 1) * loose);
@@ -978,11 +525,17 @@ export const desk = (ctx: BaseAudioContext, { rand = Math.random }: { rand?: Ran
   return {
     hear,
     master,
-    /** Draw these samples ahead of the first time they are wanted. */
-    warm: (name: SampleName, midi?: number) => void bufferOf(name, midi),
+    /** A sample worked out elsewhere, ahead of the first time it is wanted. */
+    store,
+    /** Until this is called the sounds are dry. */
+    openRoom: () => {
+      room.buffer = both("room");
+    },
     /** The room tone. Returns the way to set how present it is: more on your turn. */
     air: () => {
-      const src = airOf(ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = both("air");
+      src.loop = true;
       const dull = ctx.createBiquadFilter();
       dull.type = "lowpass";
       dull.frequency.value = 300;
@@ -1012,7 +565,8 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
   let live: {
     readonly ctx: AudioContext;
     readonly table: ReturnType<typeof desk>;
-    readonly presence?: (present: number) => void;
+    readonly artist: Worker;
+    presence?: (present: number) => void;
   } | null = null;
   let turn = 0;
   let volume = 0;
@@ -1027,14 +581,17 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
   };
 
   const start = () => {
-    if (!live) {
+    // Nobody who plays muted pays for the sounds.
+    if (!live && volume > 0) {
       const ctx = new AudioContext({ latencyHint: "interactive" });
       const table = desk(ctx);
       table.master.gain.value = loudness(volume);
-      const presence = air ? table.air() : undefined;
-      presence?.(turn);
-      live = { ctx, table, ...(presence ? { presence } : {}) };
-      warmUp(table);
+      const artist = drawAhead(table, ctx.sampleRate, () => {
+        if (!live || !air) return;
+        live.presence = table.air();
+        live.presence(turn);
+      });
+      live = { ctx, table, artist };
     }
     settle();
   };
@@ -1048,14 +605,16 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
     for (const g of GESTURES) window.removeEventListener(g, gesture, true);
   };
   for (const g of GESTURES) window.addEventListener(g, gesture, true);
-  // Coming from another page of the site, the click that opened the table was the gesture.
-  if (navigator.userActivation?.hasBeenActive) start();
 
   document.addEventListener("visibilitychange", settle);
 
   const unvolume = toStore(() => settings.gain).subscribe((gain) => {
     volume = gain;
-    if (!live) return;
+    if (!live) {
+      // Unmuted, or come from another page of the site: the gesture has already been made.
+      if (gain > 0 && navigator.userActivation?.hasBeenActive) start();
+      return;
+    }
     live.table.master.gain.setTargetAtTime(loudness(gain), live.ctx.currentTime, 0.02);
     // Let the fade finish before the context sleeps, so muting never clicks.
     if (gain > 0) settle();
@@ -1077,36 +636,52 @@ export const connectSound = (cues: CueBus, { air = true }: { air?: boolean } = {
     unvolume();
     ungesture();
     document.removeEventListener("visibilitychange", settle);
+    live?.artist.terminate();
     void live?.ctx.close();
     live = null;
   };
 };
 
-/** The sounds of a first turn, drawn a couple at a time between frames, so none is late. */
-const warmUp = (table: ReturnType<typeof desk>) => {
-  const wanted: ReadonlyArray<readonly [SampleName, number?]> = [
-    ["tick"],
-    ["lift"],
-    ["tap"],
-    ["riffle"],
-    ["swell"],
-    ["strike"],
-    ["tear"],
-    ["chalk"],
-    ["bell", 50],
-    ["bell", 57],
-    ["bell", 45],
-    ["bell", 74],
-    ["glass", 81],
-    ["glass", 86],
-    ...Array.from({ length: 8 }, (_, k) => ["string", degree(k)] as const),
-    ...Array.from({ length: 8 }, (_, k) => ["firm", degree(k)] as const),
-  ];
-  const step = (i: number) => {
-    const next = wanted[i];
-    if (!next) return;
-    table.warm(...next);
-    setTimeout(() => step(i + 1), 30);
+/**
+ * Every sound of a game, worked out beside the page so that none costs a frame: the room first,
+ * then a first turn, then the rest. The air comes last; `aired` is called when it is there.
+ */
+const drawAhead = (table: ReturnType<typeof desk>, rate: number, aired: () => void) => {
+  const artist = new Worker(new URL("./samples.worker.ts", import.meta.url), { type: "module" });
+  const ask = (name: SampleName, ...picks: ReadonlyArray<number>) => {
+    for (const pick of picks) artist.postMessage({ name, pick, rate } satisfies Wanted);
   };
-  step(0);
+  const steps = Array.from({ length: 12 }, (_, k) => degree(k));
+  const takes = Array.from({ length: TAKES }, (_, i) => i);
+  ask("room", 0, 1);
+  for (const name of ["tick", "lift", "tap", "snap", "drop", "riffle"] as const)
+    ask(name, ...takes);
+  ask("bell", 50, 57, 45, 74);
+  ask("glass", 81, 86, 74, 79);
+  ask("string", ...steps.slice(0, 8), 57);
+  ask("firm", ...steps.slice(0, 8), 57, 60);
+  for (const name of [
+    "swell",
+    "strike",
+    "tear",
+    "chalk",
+    "slide",
+    "fly",
+    "breath",
+    "knock",
+    "shatter",
+  ] as const)
+    ask(name, ...takes);
+  ask("firm", ...steps.slice(8), 50, 66, 78);
+  ask("string", ...steps.slice(8), 50);
+  ask("damped", 50, ...steps);
+  ask("bell", 51, 38);
+  ask("glass", 90, 82, 84, 89, 91);
+  ask("air", 0, 1);
+  artist.addEventListener("message", ({ data }: MessageEvent<Drawn>) => {
+    table.store(data.name, data.pick, data.x);
+    if (data.name === "room" && data.pick === 1) table.openRoom();
+    if (data.name === "air" && data.pick === 1) aired();
+  });
+  return artist;
 };

@@ -6,8 +6,7 @@
 -->
 <script lang="ts">
   import { getCard, goalTextOn, type Seat } from "@asterism/game";
-  import { PAINTED, paintedName } from "@asterism/card-art";
-  import { paintedUrl } from "@asterism/card-art/CardFace.svelte";
+  import { paintingOf } from "#lib/paintings.ts";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { terms } from "#lib/terms.svelte.ts";
   import { FOCUS, ICONS } from "#lib/game/marks.ts";
@@ -45,10 +44,7 @@
   let card = $derived({ def: gw.id, reversed: false, faceDown: false, over: seat });
   let text = $derived(goalTextOn(view.config, greatWork));
 
-  let art = $derived.by(() => {
-    const key = paintedName(gw);
-    return key ? { url: paintedUrl(key, "sm"), at: PAINTED[key]?.focus ?? ([0.5, 0.5] as const) } : null;
-  });
+  let art = $derived(paintingOf(greatWork));
 
   // The row beside the painting and the score, in the bar's own pixels.
   let mid = $derived(width - (compact ? 34 + 66 + 16 : 42 + 92 + 26));
@@ -76,9 +72,8 @@
   } as const;
   let counts = $derived([p.handCount, p.deckCount, p.void.length]);
   /** Your own hand is on the table: cards fly to it, not to its count here. */
-  let zoneOf = $derived((label: (typeof ZONES)[number]) =>
-    label === "Hand" && seat === table.seat ? undefined : `${label.toLowerCase()}:${seat}`,
-  );
+  const zoneOf = (label: (typeof ZONES)[number]) =>
+    label === "Hand" && seat === table.seat ? undefined : `${label.toLowerCase()}:${seat}`;
 </script>
 
 <div
@@ -95,7 +90,7 @@
     onpointerenter={(e) => e.pointerType !== "touch" && table.peek(card)}
     onpointerleave={() => table.unpeek()}
   >
-    {#if art}<img src={art.url} alt="" draggable="false" style:object-position="{art.at[0] * 100}% {art.at[1] * 100}%" />{/if}
+    {#if art}<img src={art} alt="" draggable="false" />{/if}
     <svg viewBox="0 0 38 54" aria-hidden="true"><path d={ARCH.line} class="key" /><path d={ARCH.line} /><path d={ARCH.inner} class="thin" /></svg>
   </button>
 
@@ -256,7 +251,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 23px;
+    height: 22px;
     white-space: nowrap;
   }
   .mirrored .who {
@@ -381,9 +376,9 @@
   }
   .goal {
     margin: 0;
-    height: 16px;
+    height: 15px;
     font-size: 13px;
-    line-height: 16px;
+    line-height: 15px;
     color: var(--ink);
     white-space: nowrap;
   }
@@ -397,6 +392,7 @@
   /* One star for each step; the ones done are gold, joined by a gold line. */
   .chain {
     display: block;
+    margin-top: 1px;
     overflow: visible;
     fill: none;
     stroke-linecap: round;
@@ -408,7 +404,7 @@
   .bond {
     stroke: #cdbb8f;
     stroke-width: 1.1;
-    opacity: 0.28;
+    opacity: 0.42;
     transition:
       opacity 300ms,
       stroke 300ms,
@@ -420,10 +416,10 @@
     opacity: 1;
   }
   .pip {
-    stroke: #cdbb8f;
-    stroke-width: 1.1;
+    stroke: #d8c79a;
+    stroke-width: 1.3;
     fill: #0b0820;
-    opacity: 0.6;
+    opacity: 0.85;
     transition:
       fill 300ms,
       stroke 300ms,

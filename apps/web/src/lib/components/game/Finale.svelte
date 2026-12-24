@@ -151,7 +151,7 @@
   <div class="wash"></div>
   <div class="stage">
     <div class="centre" style:width="{cardW}px" style:height="{cardW * ratio}px">
-      <svg class="wheel" viewBox="-200 -200 400 400" aria-hidden="true" style:width="{cardW * 3.5}px" style:height="{cardW * 3.5}px">
+      <svg class="wheel" viewBox="-200 -200 400 400" aria-hidden="true" style:width="{cardW * 3.12}px" style:height="{cardW * 3.12}px">
         <g class="light">
           <path d={WHEEL.light[2]} opacity="0.2" stroke-width="0.9" />
           <path d={WHEEL.light[1]} opacity="0.38" stroke-width="1.1" />
@@ -256,7 +256,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 22px;
+    gap: 46px;
   }
   .centre {
     position: relative;
@@ -460,7 +460,7 @@
     gap: 12px;
   }
   .compact .stage {
-    gap: 12px;
+    gap: 34px;
   }
   .compact .title {
     font-size: 54px;
@@ -474,8 +474,10 @@
     margin: 14px 0;
   }
   .compact .deeds {
-    max-width: 400px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 9px;
+    text-align: center;
   }
   .compact .deeds :global(.ui-btn) {
     padding: 10px 14px;

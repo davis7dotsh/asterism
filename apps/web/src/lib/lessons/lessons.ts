@@ -1,11 +1,17 @@
+import { Result } from "effect";
 import {
+  type Action,
   type CardId,
   DEFAULT_RULES,
   type GameEvent,
   type GameState,
+  OFFERING_GAP,
+  type Placement,
   type PlayerState,
   type Seat,
   type Slot,
+  applyAction,
+  canOffer,
   constellations,
 } from "@asterism/game";
 
@@ -14,6 +20,9 @@ export type Play = {
   readonly state: GameState;
   readonly events: ReadonlyArray<GameEvent>;
 };
+
+/** A move by the names of its cards. Null once those are not where it needs them. */
+export type Move = (play: Play) => Action | null;
 
 /** A card on a mat: definition, column, row. */
 type Placed = readonly [def: string, x: number, y: number];
@@ -35,6 +44,8 @@ export type Lesson = {
   readonly offering?: true;
   /** Opens on both mats: their side is what the lesson is about. */
   readonly both?: true;
+  /** One way to do it, move by move: what Hint shows, and what the test plays. */
+  readonly way: ReadonlyArray<Move>;
   readonly met: (play: Play) => boolean;
   /** The goal can no longer be reached from here. Only asked when it is not met and no choice is open. */
   readonly lost: (play: Play) => boolean;
@@ -51,9 +62,61 @@ const did = ({ events }: Play, type: GameEvent["type"]) => events.some((e) => e.
 
 const drawn = ({ events }: Play) => events.filter((e) => e.type === "drew" && e.seat === 0).length;
 
+/** Hand cards of the offering lesson that carry its row on: ports to both sides. */
+const FITS = ["saltline.root", "shroud.root"];
+/** Their side of it: a player well ahead, which is what opens an offering. */
+const AHEAD: ReadonlyArray<Placed> = [
+  ["wick.ember", 1, 1],
+  ["saltline.root", 2, 1],
+  ["hedge-charm.tide", 4, 1],
+  ["nettle.root", 6, 0],
+  ["cairn.root", 6, 2],
+  ["dowsing-rod.tide", 2, 3],
+  ["dawnbell.root", 4, 3],
+  ["chalk-sigil.ember", 5, 3],
+];
+
 /** Cards you could still add to the board this turn, given `more` plays you have yet to earn. */
 const toCome = ({ state }: Play, more: number) =>
   Math.min(state.players[0].hand.length, state.players[0].plays + more);
+
+// ---------------------------------------------------------------------------
+// Moves
+// ---------------------------------------------------------------------------
+
+const held = ({ state }: Play, def: string) =>
+  state.players[0].hand.find((id) => state.cards[id]?.def === def);
+const laid = ({ state }: Play, def: string, seat: Seat = 0) =>
+  state.mats[seat].find((s) => s?.def === def)?.id;
+
+export const play =
+  (def: string, x: number, y: number, placement: Placement = "upright"): Move =>
+  (p) => {
+    const card = held(p, def);
+    return card ? { type: "play", card, cell: { x, y }, placement } : null;
+  };
+
+export const trace =
+  (...defs: ReadonlyArray<string>): Move =>
+  (p) => {
+    const path = defs.flatMap((d) => laid(p, d) ?? []);
+    return path.length === defs.length ? { type: "invoke", path } : null;
+  };
+
+/** Answer a prompt with one of their cards. */
+export const pickTheirs =
+  (def: string): Move =>
+  (p) => {
+    const card = laid(p, def, 1);
+    return card ? { type: "pickCard", card } : null;
+  };
+
+export const offer =
+  (one: string, other: string): Move =>
+  (p) => {
+    const [a, b] = [held(p, one), held(p, other)];
+    return a && b ? { type: "offer", cards: [a, b] } : null;
+  };
 
 // ---------------------------------------------------------------------------
 // Lessons
@@ -69,6 +132,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     mine: [["wick.ember", 2, 1]],
     hand: ["saltline.root"],
     plays: 1,
+    way: [play("saltline.root", 4, 1)],
     met: (p) => biggest(p, 0) === 2,
     lost: (p) => did(p, "played"),
   },
@@ -86,6 +150,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     ],
     hand: [],
     plays: 0,
+    way: [trace("dawnbell.root", "saltline.root", "wick.ember")],
     met: (p) => drawn(p) >= 3,
     lost: (p) => did(p, "invoked"),
   },
@@ -99,6 +164,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     mine: [["wick.tide", 3, 0]],
     hand: ["threshold.root"],
     plays: 1,
+    way: [play("threshold.root", 3, 2, "reversed")],
     met: (p) => biggest(p, 0) === 2,
     lost: (p) => did(p, "played"),
   },
@@ -117,6 +183,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     ],
     hand: [],
     plays: 0,
+    way: [trace("cinder-vow.ember", "survey-chain.veil", "saltline.root", "wick.ember")],
     met: (p) => did(p, "resonated"),
     lost: (p) => did(p, "invoked"),
   },
@@ -141,6 +208,7 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     hand: [],
     plays: 0,
     both: true,
+    way: [trace("saltline.root", "shroud.veil"), pickTheirs("hedge-charm.tide")],
     met: (p) => biggest(p, 1) <= 3,
     lost: (p) => did(p, "invoked"),
   },
@@ -150,20 +218,28 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     goal: "Link 5 cards this turn",
     line: "Offer two cards to play one more",
     hint: "Offer Undertow and Cairn",
-    learned: "Once a turn, with 3+ cards in hand",
+    learned: `Only while they have ${OFFERING_GAP}+ more cards`,
     mine: [
       ["wick.ember", 1, 1],
       ["dawnbell.root", 3, 1],
       ["chalk-sigil.ember", 5, 1],
     ],
-    hand: ["saltline.root", "undertow.tide", "cairn.root", "shroud.root"],
+    // Far enough ahead that playing a card before the offering does not close it.
+    theirs: AHEAD.slice(0, 3 + OFFERING_GAP + 1),
+    hand: [...FITS, "undertow.tide", "cairn.root"],
     plays: 1,
     offering: true,
+    both: true,
+    way: [
+      offer("undertow.tide", "cairn.root"),
+      play("saltline.root", 2, 1),
+      play("shroud.root", 4, 1),
+    ],
     met: (p) => biggest(p, 0) >= 5,
     lost: (p) => {
-      const { hand, offered } = p.state.players[0];
-      const fits = hand.filter((id) => ROW.has(p.state.cards[id]!.def)).length;
-      const plays = toCome(p, offered || hand.length < 3 ? 0 : 1);
+      const me = p.state.players[0];
+      const fits = me.hand.filter((id) => FITS.includes(p.state.cards[id]!.def)).length;
+      const plays = toCome(p, canOffer(p.state, 0) ? 1 : 0);
       return biggest(p, 0) + Math.min(fits, plays) < 5;
     },
   },
@@ -193,6 +269,12 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     ],
     hand: ["shroud.root", "far-lantern.veil", "chalk-sigil.ember"],
     plays: 1,
+    way: [
+      trace("cinder-vow.ember", "dawnbell.root", "saltline.root", "threshold.veil"),
+      play("shroud.root", 1, 1),
+      play("far-lantern.veil", 3, 1),
+      play("chalk-sigil.ember", 5, 1),
+    ],
     met: (p) => p.state.winner === 0,
     lost: (p) => {
       const ready = constellations(p.state, 0).some((c) => !c.spent && c.cards.length >= 4);
@@ -200,9 +282,6 @@ export const LESSONS: ReadonlyArray<Lesson> = [
     },
   },
 ];
-
-/** Hand cards of the offering lesson with ports to both sides. */
-const ROW = new Set(["saltline.root", "shroud.root"]);
 
 /** Under every lesson's deck: enough to draw from, so the counts read like a real game's. */
 const DECK = [
@@ -264,12 +343,12 @@ export const boardOf = (lesson: Lesson): GameState => {
     flips: 0,
     pathBonus: 0,
     longestPath: 0,
-    offered: !lesson.offering,
+    offered: false,
     solos: 0,
     mulligan: false,
   });
   return {
-    config: DEFAULT_RULES,
+    config: { ...DEFAULT_RULES, offering: lesson.offering ?? false },
     turn: 3,
     active: 0,
     rng: 7,
@@ -289,4 +368,16 @@ export type Verdict = "playing" | "done" | "missed";
 export const verdictOf = (lesson: Lesson, play: Play): Verdict => {
   if (lesson.met(play)) return "done";
   return play.state.pending === null && lesson.lost(play) ? "missed" : "playing";
+};
+
+/** The next move of the lesson's own way that still leads somewhere from here. */
+export const nextMove = (lesson: Lesson, play: Play) => {
+  for (const move of lesson.way) {
+    const action = move(play);
+    const r = action && applyAction(play.state, 0, action);
+    if (!r || Result.isFailure(r)) continue;
+    const then = { state: r.success.state, events: [...play.events, ...r.success.events] };
+    if (verdictOf(lesson, then) !== "missed") return action;
+  }
+  return null;
 };

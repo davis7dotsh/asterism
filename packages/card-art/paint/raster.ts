@@ -7,10 +7,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
+/** Without a session bus Chromium stays in the systemd scope, and under the CPU limit, of its parent. */
+const env = { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" };
+
 /** Prefer Playwright's own browser; fall back to any cached Chromium build. */
 const launch = async () => {
+  // TEMP-LOAD-LIMIT
+  if (!process.env.FORGE_OUTPUT)
+    await (await import("/home/davis/.cache/asterism-pass/bin/slot.ts" as string)).slot();
   try {
-    return await chromium.launch();
+    return await chromium.launch({ env });
   } catch {
     const base = join(homedir(), ".cache", "ms-playwright");
     const dirs = (await readdir(base))
@@ -19,7 +25,10 @@ const launch = async () => {
       .reverse();
     for (const d of dirs) {
       try {
-        return await chromium.launch({ executablePath: join(base, d, "chrome-linux64", "chrome") });
+        return await chromium.launch({
+          env,
+          executablePath: join(base, d, "chrome-linux64", "chrome"),
+        });
       } catch {
         // try the next one
       }

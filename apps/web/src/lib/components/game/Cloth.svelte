@@ -31,10 +31,13 @@
     won: boolean;
   } = $props();
 
-  /** The threads each cloth is worked with: the figure's three tones, and the well and its lower lip. */
+  /**
+   * The threads each cloth is worked with: the figure's three tones, and the well and its lower lip;
+   * then what candle light makes of its dye. Orange laid over blue is only grey.
+   */
   const TONES = [
-    { thread: "#4a53c8", pale: "#8b93ff", deep: "#0a0c30", well: "#090b2b", lip: "#7a82f0", fringe: "#3a41a8" },
-    { thread: "#a4384e", pale: "#f0899a", deep: "#1c050b", well: "#16040a", lip: "#e06a80", fringe: "#8a2a40" },
+    { thread: "#4a53c8", pale: "#8b93ff", deep: "#0a0c30", well: "#090b2b", lip: "#7a82f0", fringe: "#3a41a8", flame: "#c07ac8", warm: "#6a48c8", rise: "8%", glim: "15%" },
+    { thread: "#a4384e", pale: "#f0899a", deep: "#1c050b", well: "#16040a", lip: "#e06a80", fringe: "#8a2a40", flame: "#ffb070", warm: "#e0604a", rise: "20%", glim: "20%" },
   ] as const;
 
   let cloth = $derived(CLOTHS[side]);
@@ -71,6 +74,10 @@
   style:--weave={cloth.weave}
   style:--deep={tone.deep}
   style:--lit={tone.thread}
+  style:--flame={tone.flame}
+  style:--warm={tone.warm}
+  style:--rise={tone.rise}
+  style:--glim={tone.glim}
 >
   <svg class="draw" width={w} height={h} viewBox="0 0 {w} {h}" aria-hidden="true">
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -78,13 +85,13 @@
       <path d={art.fringe[1]} stroke="#b08a45" stroke-width="1.2" opacity="0.7" />
       <path d={art.nap[0]} stroke={tone.deep} stroke-width="7" opacity="0.14" />
       <path d={art.nap[1]} stroke={tone.thread} stroke-width="6" opacity="0.07" />
-      <g opacity="0.62">
+      <g opacity="0.7">
         {@render embroidered(art.wings, 1.7, "5 1.3")}
         {@render embroidered(art.figure.lines, 1.9, "6 1.4")}
         {@render embroidered(art.figure.fine, 1.3, "4 1.2")}
         <path d={art.figure.filled} fill={tone.thread} stroke={tone.pale} stroke-width="0.7" opacity="0.8" />
       </g>
-      <path d={art.wells} fill={tone.well} opacity="0.5" />
+      <path d={art.wells} fill={tone.well} opacity="0.44" />
       <path d={art.shade} stroke="#03030c" stroke-width="2" opacity="0.5" />
       <path d={art.lip} stroke={tone.lip} stroke-width="1" opacity="0.26" />
       <path d={art.tacks} stroke="#f3dfa6" stroke-width="1.15" opacity="0.4" />
@@ -114,8 +121,8 @@
     border-radius: 4px;
     /* The room is dark: the cloth is lightest a little above its middle and sinks towards its edges. */
     background:
-      radial-gradient(72% 88% at 50% 42%, color-mix(in srgb, var(--lit) 26%, transparent), transparent 62%),
-      radial-gradient(82% 92% at 50% 44%, transparent 42%, color-mix(in srgb, var(--deep) 82%, transparent) 100%),
+      radial-gradient(72% 88% at 50% 42%, color-mix(in srgb, var(--lit) var(--rise), transparent), transparent 64%),
+      radial-gradient(82% 92% at 50% 44%, transparent 40%, color-mix(in srgb, var(--deep) 86%, transparent) 100%),
       linear-gradient(101deg, transparent 18%, #ffffff08 24%, #00000022 29%, transparent 37%),
       linear-gradient(82deg, transparent 61%, #ffffff07 67%, #00000026 73%, transparent 82%),
       var(--pattern), var(--weave), var(--ground);
@@ -154,8 +161,11 @@
   .candle i {
     position: absolute;
     inset: 0;
-    background: radial-gradient(46% 62% at 50% 40%, #ffb96838, #ffa24f1c 45%, transparent);
-    animation: breathe 7s ease-in-out infinite;
+    background:
+      radial-gradient(26% 44% at 50% 40%, color-mix(in srgb, var(--flame) 13%, transparent), transparent),
+      radial-gradient(58% 80% at 50% 42%, color-mix(in srgb, var(--warm) var(--glim), transparent), color-mix(in srgb, var(--warm) 7%, transparent) 50%, transparent);
+    /* In steps too small to see: the whole mat need not be drawn again for every frame of it. */
+    animation: breathe 7s steps(9) infinite;
   }
   .active .candle,
   .won .candle {
@@ -193,7 +203,7 @@
     transition: opacity 700ms;
   }
   .active .glow {
-    opacity: 0.85;
+    opacity: 0.5;
   }
   .won .glow {
     opacity: 1;

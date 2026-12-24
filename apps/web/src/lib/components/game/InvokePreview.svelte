@@ -4,9 +4,10 @@
   hovered card would add are drawn dashed until clicked.
 -->
 <script lang="ts">
-  import { getCard, type CardEffect } from "@asterism/game";
+  import { type CardEffect, type Slot, getCard } from "@asterism/game";
   import type { Table } from "#lib/game/table.svelte.ts";
   import { KIND_COLOR } from "#lib/game/geo.ts";
+  import { SIGNS } from "#lib/game/hud.ts";
   import { define } from "#lib/glossary.ts";
 
   let { table, size = 15 }: { table: Table; size?: number } = $props();
@@ -25,12 +26,12 @@
     return null;
   };
 
-  /** The card's printed conditions, one per previewed effect, in the same order. */
-  const conditions = (id: string): ReadonlyArray<CardEffect["when"]> => {
-    const slot = slotOf(id);
-    const def = getCard(slot?.def ?? null);
-    const effects = slot?.reversed && def.reversed ? def.reversed : def.effects;
-    return effects.map((e) => e.when);
+  /** A card that echoes shows what it does here, and whose effect that is. */
+  const echoOf = (slot: Slot, index: number) => {
+    const def = getCard(slot.def);
+    const own = slot.reversed && def.reversed ? def.reversed : def.effects;
+    const before = path[index - 1];
+    return before && own.some((e) => e.op === "echo") ? getCard(slotOf(before)?.def ?? null).name : null;
   };
 
   const condLabel = (w: NonNullable<CardEffect["when"]>) =>
@@ -54,33 +55,45 @@
     w.if === "pathPosition" ? "2nd+ on the path" : w.if === "leap" ? "Leap N+" : "Ends a path of N+";
 </script>
 
+{#snippet lines(c: (typeof table.preview)[number], index: number)}
+  {#each c.effects as e, i (i)}
+    <span class={["fx", { off: !e.active }]} style:--k={KIND_COLOR[e.kind]}>
+      <i></i>
+      <span>
+        {#if e.when}<abbr class={["cond", { met: e.active }]} title={define(termOf(e.when), view.config)}>{condLabel(e.when)}{e.active ? "" : `, but ${why(e.when, index, path.length)}`}:</abbr>{/if}
+        <span class="txt">{e.text}</span>
+      </span>
+    </span>
+  {:else}
+    <span class="fx off"><i></i><span class="txt">No effect</span></span>
+  {/each}
+{/snippet}
+
 <ol class="preview" style:--fs="{size}px">
   {#each path as id, index (id)}
     {@const c = previews.get(id)}
     {@const slot = slotOf(id)}
-    {@const conds = conditions(id)}
+    {@const echo = slot ? echoOf(slot, index) : null}
     <li class={{ pending: index >= built }}>
       <span class="pos">{index + 1}</span>
-      <span class="pname">{getCard(slot?.def ?? null).name}</span>
+      <span class="pname">{getCard(slot?.def ?? null).name}{#if echo}<em>as {echo}</em>{/if}</span>
       <span class="effects">
-        {#if c}
-          {#each c.effects as e, i (i)}
-            {@const w = conds[i]}
-            <span class={["fx", { off: !e.active }]} style:--k={KIND_COLOR[e.kind]}>
-              <i></i>
-              <span>
-                {#if w}<abbr class={["cond", { met: e.active }]} title={define(termOf(w), view.config)}>{condLabel(w)}{e.active ? "" : `, but ${why(w, index, path.length)}`}:</abbr>{/if}
-                <span class="txt">{e.text}</span>
-              </span>
-            </span>
-          {:else}
-            <span class="fx off"><i></i><span class="txt">No effect</span></span>
-          {/each}
+        {#if c}{@render lines(c, index)}
         {:else if endOnly}
           <span class="fx off carry"><i></i><span>Carries the path; only the end card resolves</span></span>
         {/if}
       </span>
     </li>
+    {#if c?.twice}
+      <!-- Resonance: the last card sounds again, harm apart. -->
+      <li class={["again", { pending: index >= built }]}>
+        <span class="pos"><svg viewBox="0 0 22 22" aria-hidden="true"><path d={SIGNS.again.d} /><path d={SIGNS.again.again} class="thin" /></svg></span>
+        <span class="pname">{getCard(slot?.def ?? null).name}<em>again, by resonance</em></span>
+        <span class="effects">
+          {@render lines({ ...c, effects: c.effects.filter((e) => e.active && e.kind !== "harm") }, index)}
+        </span>
+      </li>
+    {/if}
   {/each}
 </ol>
 
@@ -128,6 +141,25 @@
   .pname {
     color: #fff;
     font-weight: 600;
+  }
+  .pname em {
+    margin-left: 0.5em;
+    font-style: normal;
+    font-weight: 500;
+    color: #e6c77e;
+  }
+  .pos svg {
+    width: 17px;
+    height: 17px;
+    margin: 1px 0 -3px -2px;
+    fill: none;
+    stroke: #ffd37a;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .pos .thin {
+    stroke-width: 0.9;
+    opacity: 0.6;
   }
   .effects {
     display: flex;

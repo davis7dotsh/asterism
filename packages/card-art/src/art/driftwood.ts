@@ -9,21 +9,21 @@ const f1 = (v: number) => Math.round(v * 10) / 10;
  * limb is a tapered stroke, `[path, widths]`, thick limbs last so the joints are covered.
  */
 const LIMBS: ReadonlyArray<readonly [d: string, widths: ReadonlyArray<number>]> = [
-  ["M14 187C6 182 0 178 -3 171L-12 160", [11, 7, 4.4, 2]],
-  ["M12 189C2 194 -8 190 -15 186L-24 187", [10, 7, 5, 2.4]],
-  ["M26 184C18 178 17 170 13 164L17 151", [10, 6.4, 4.6, 3.4]],
-  ["M44 176C62 187 82 184 98 188L118 183L136 186", [13, 10, 8.6, 6, 5, 2]],
-  ["M49 113C41 108 36 109 30 102L21 91", [6.4, 5, 3.4, 1.4]],
-  ["M45 92C50 86 56 82 56 74L61 63", [5, 4, 2.6, 1.2]],
-  ["M93 114C86 102 78 96 81 82L78 72L85 56", [9.4, 6.6, 5, 4.2, 1.4]],
-  ["M108 71C110 62 119 56 119 47L127 35", [6, 4.6, 3, 1.2]],
+  ["M14 187C6 182 0 178 -3 171L-12 160", [11, 8, 6, 4]],
+  ["M12 189C2 194 -8 190 -15 186L-24 187", [10, 7.6, 6, 4]],
+  ["M26 184C18 178 17 170 13 164L17 151", [10, 7, 5.6, 5]],
+  ["M44 176C62 187 82 184 98 188L118 183L136 186", [13, 10.6, 9, 7.4, 6.4, 5]],
+  ["M49 113C41 108 36 109 30 102L21 91", [6.4, 5.4, 4.4, 3.4]],
+  ["M45 92C50 86 56 82 56 74L61 63", [5, 4.2, 3.4, 2.6]],
+  ["M93 114C86 102 78 96 81 82L78 72L85 56", [9.4, 7, 5.6, 5, 3.4]],
+  ["M108 71C110 62 119 56 119 47L127 35", [6, 5, 4, 2.8]],
   [
     "M66 162C69 146 58 134 55 122L46 110C41 100 47 92 43 82L45 68",
-    [15, 11.6, 9.6, 8.4, 6, 4.8, 3.2],
+    [15, 11.6, 9.6, 8.4, 6.4, 5.4, 4.6],
   ],
   [
     "M2 189C22 189 40 184 58 170C74 160 80 146 87 132C95 120 91 108 98 94C101 82 104 74 112 67C120 60 131 62 137 73",
-    [9, 18, 18.6, 15, 12.6, 11.6, 9, 8, 5.6, 4.4, 1.8],
+    [9, 18, 18.6, 15, 12.6, 11.6, 9, 8, 6, 5, 3.4],
   ],
 ];
 /** The dark sockets where limbs broke away, and the splits the sea has worked into the wood. */
@@ -124,7 +124,7 @@ export const driftwood: ArtPiece = {
   },
   reference: (k) => {
     const [x0, x1] = [k.view.x - 2, k.view.x + k.view.w + 2];
-    const wood = k.pale(k.mix(k.local.bone, k.local.ash, 0.18), 0.75);
+    const wood = k.pale(k.mix(k.mix(k.local.bone, k.local.ash, 0.4), k.local.wood, 0.14), 0.6);
     const water = k.tone(k.local.water);
     const sand = k.tone(k.local.sand);
     const brass = k.tone(k.local.brass);
@@ -233,7 +233,7 @@ export const driftwood: ArtPiece = {
           UNDERSIDE.map(([d, w]) => k.taper(d, w, k.mix(wood.shadow, wood.deep, 0.6))).join(""),
           0.9,
         ) +
-          k.taper(GRAIN, [0.8, 2.2, 0.8], wood.deep, 0.75) +
+          k.taper(GRAIN, [1, 2.8, 1.8, 0.9], wood.deep, 0.9) +
           k.fill(KNOTS, wood.deep) +
           k.fill(
             circle(LX, 106, 46),

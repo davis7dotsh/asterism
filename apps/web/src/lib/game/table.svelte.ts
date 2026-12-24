@@ -124,9 +124,8 @@ export class Table {
   /** The last view the engine gave that has been shown to its end: what you may do comes from this. */
   #real = $state.raw<PlayerView | null>(null);
   mode = $state.raw<Mode>({ t: "idle" });
-  hover = $state.raw<Spot | null>(null);
-  /** Card under the pointer, for path previews and group highlight. */
-  hoverCard = $state.raw<CardId | null>(null);
+  #pointed = $state.raw<Spot | null>(null);
+  #pointedCard = $state.raw<CardId | null>(null);
   animating = $state(false);
   focus = $state.raw<CardId | null>(null);
   fxPath = $state.raw<ReadonlyArray<CardId> | null>(null);
@@ -173,6 +172,7 @@ export class Table {
   trace: string[] = [];
   /** Cuts short the wait in progress: runs what is left of it faster, or ends it. */
   #hurry: ((end: boolean) => void) | null = null;
+  /** Above 1 once someone is in a hurry: until their batch ends, or the whole of the other player's turn. */
   #rush = 1;
   /** The batch being played and the beats of it still to come. */
   #playing: { readonly batch: Batch; rest: ReadonlyArray<Beat> } | null = null;
@@ -187,10 +187,12 @@ export class Table {
   constructor(session: GameSession) {
     this.session = session;
     this.#unsub = session.subscribe((b) => this.#onBatch(b));
+    if (typeof window !== "undefined") window.addEventListener("pointermove", this.#toPointer);
   }
 
   destroy() {
     this.#unsub();
+    if (typeof window !== "undefined") window.removeEventListener("pointermove", this.#toPointer);
     this.#gen++;
     this.#queue = [];
     this.#hurry?.(true);
@@ -571,7 +573,11 @@ export class Table {
       this.#playing = null;
       this.#hurry?.(true);
       this.#rest();
-      this.victory = null;
+      this.#setRush(1);
+      // A game already over when it is opened again still shows what won it.
+      const how = b.history?.findLast((e) => e.type === "won");
+      const path = b.history?.findLast((e) => e.type === "invoked")?.path ?? null;
+      this.victory = this.#winners(b.view, path, how?.reason === "greatWork");
       this.finale = false;
       this.settledSpent = null;
       this.#commit(b.view);
@@ -805,10 +811,15 @@ export class Table {
     this.#rest();
   }
 
+  #setRush(k: number) {
+    this.#rush = k;
+    this.session.hurry?.(k > 1);
+  }
+
   /** Nothing plays any more. */
   #rest() {
     this.#playing = null;
-    this.#rush = 1;
+    if (this.seat === null || this.shown?.active === this.seat) this.#setRush(1);
     this.stageMats = NO_MATS;
     this.animating = false;
     this.#release();
@@ -821,7 +832,6 @@ export class Table {
       this.#flash(batch, batch.events);
       return true;
     }
-    this.#rush = 1;
     const beats = beatsOf(batch.events, {
       before,
       after: batch.view,
@@ -837,6 +847,9 @@ export class Table {
     if (turning > 0 && !(await this.#wait(turning))) return false;
     for (const [i, beat] of beats.entries()) {
       this.#playing = { batch, rest: beats.slice(i + 1) };
+      // However fast their turn went by, yours begins at its own pace.
+      if (i > 0 && beat.events.some((e) => e.type === "turnStarted" && e.seat === this.seat))
+        this.#setRush(1);
       this.#logEvents(beat.events, true);
       if (beat.path) this.fxPath = beat.path;
       if (beat.focus) this.focus = beat.focus;
@@ -928,17 +941,23 @@ export class Table {
     this.finale = true;
   }
 
+  /** Who won, and the cards that did it. Only a Great Work has any. */
+  #winners(view: PlayerView, path: ReadonlyArray<CardId> | null, played: boolean) {
+    const seat = view.winner;
+    if (seat === null || seat === "draw") return null;
+    return { seat, cards: played ? goalCards(view, seat, path) : [] };
+  }
+
   /** Light what won. */
   #crown(view: PlayerView, path: ReadonlyArray<CardId> | null, played: boolean, ms: number) {
     const seat = view.winner;
     if (seat === null) return;
-    const cards = seat === "draw" || !played ? [] : goalCards(view, seat, path);
-    this.victory = seat === "draw" ? null : { seat, cards };
+    this.victory = this.#winners(view, path, played);
     this.cues.emit({
       t: "victory",
       seat: seat === "draw" ? null : seat,
       mine: seat === this.seat,
-      cards,
+      cards: this.victory?.cards ?? [],
       ms,
     });
   }
@@ -987,8 +1006,8 @@ export class Table {
 
   /**
    * Call on every pointerdown on the table, before anything under it hears the press. While
-   * something plays, the press only hurries it: once to run three times as fast, again to jump to
-   * the end. Returns true when the press was used up that way: its pointerup and click must not
+   * something plays, the press only hurries it: once to run three times as fast (the rest of the
+   * other player's turn too), again to jump to the end. Returns true when the press was used up that way: its pointerup and click must not
    * reach the board either.
    */
   press() {
@@ -996,7 +1015,7 @@ export class Table {
     this.#hush(DOUBLE_MS);
     if (this.#rush > 1) this.skipAnimation();
     else {
-      this.#rush = RUSH;
+      this.#setRush(RUSH);
       this.#hurry?.(false);
     }
     return true;
@@ -1029,11 +1048,11 @@ export class Table {
     // What plays may still change what is legal: nothing is decided on a board in motion.
     if (this.#acting || this.animating) return;
     this.#acting = true;
+    this.#cursor = null;
     this.#drop = drop && action.type === "play" ? { card: action.card, ...drop } : null;
     if (this.myTurn) this.recap = [];
     this.mode = { t: "idle" };
     this.hover = null;
-    this.#cursor = null;
     // The pointer still rests on what was clicked: its large card would cover what happens next.
     this.closePeek();
     void this.session.act(action).finally(() => (this.#acting = false));
@@ -1137,11 +1156,31 @@ export class Table {
   }
 
   #cursor = $state.raw<Spot | null>(null);
-  /** The cell the keyboard is on. Gone as soon as the pointer moves to another. */
-  cursor = $derived.by((): Spot | null => {
-    const [c, h] = [this.#cursor, this.hover];
-    return c && h && c.mat === h.mat && sameCell(c.cell, h.cell) ? c : null;
-  });
+  /** The cell the keyboard is on. Null while the pointer leads. */
+  get cursor() {
+    return this.#cursor;
+  }
+
+  /** The hand is back on the mouse. A view that moves under a resting pointer is not that. */
+  #toPointer = (e: PointerEvent) => {
+    if (this.#cursor && (e.movementX || e.movementY)) this.#cursor = null;
+  };
+
+  /** The cell in question: the keyboard's while it leads, otherwise the one under the pointer. */
+  get hover() {
+    return this.#cursor ?? this.#pointed;
+  }
+  set hover(spot: Spot | null) {
+    this.#pointed = spot;
+  }
+
+  /** Its card, for path previews and group highlight. */
+  get hoverCard() {
+    return this.#cursor ? (this.#cardAt(this.#cursor)?.id ?? null) : this.#pointedCard;
+  }
+  set hoverCard(card: CardId | null) {
+    this.#pointedCard = card;
+  }
 
   #cardAt = (spot: Spot) => {
     const v = this.shown;
@@ -1150,8 +1189,8 @@ export class Table {
 
   #pointTo(spot: Spot) {
     this.#cursor = spot;
-    this.hover = spot;
-    this.hoverCard = this.#cardAt(spot)?.id ?? null;
+    // A button pressed with the mouse a moment ago would take the next Enter for itself.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
 
   /** Arrow keys: move over the cells of both mats. The first press goes to where you would act. */
@@ -1159,8 +1198,7 @@ export class Table {
     const v = this.shown;
     if (!v || this.animating) return;
     const near = this.bottom;
-    const from = this.cursor ?? this.hover;
-    if (from) return this.#pointTo(stepSpot(v, from, dx, dy, near, loadMirror()));
+    if (this.cursor) return this.#pointTo(stepSpot(v, this.cursor, dx, dy, near, loadMirror()));
     const cards = v.mats.flatMap((mat, i) =>
       mat.flatMap((s, k) =>
         s && (this.promptCards.has(s.id) || (this.mode.t === "idle" && this.invokable.has(s.id)))
@@ -1168,7 +1206,10 @@ export class Table {
           : [],
       ),
     );
-    const start = this.promptSpots[0] ?? this.playSpots[0] ?? cards[0];
+    // A held card starts where it would link the most.
+    const gain = (s: Spot) => this.linkGains.get(`${s.mat},${s.cell.x},${s.cell.y}`) ?? 0;
+    const best = this.playSpots.toSorted((a, b) => gain(b) - gain(a))[0];
+    const start = this.promptSpots[0] ?? best ?? cards[0];
     this.#pointTo(start ?? { mat: near, cell: { x: v.config.cols >> 1, y: v.config.rows >> 1 } });
   }
 
@@ -1181,9 +1222,17 @@ export class Table {
     return true;
   }
 
+  /** A click with the mouse still where it was, after the keyboard led, is about what it clicks. */
+  #clickedAt(spot: Spot) {
+    const c = this.#cursor;
+    if (c && !(c.mat === spot.mat && sameCell(c.cell, spot.cell))) this.#cursor = null;
+    this.hover = spot;
+  }
+
   /** Click on a cell (empty or not) of a mat. */
   clickSpot(spot: Spot) {
     if (this.#quiet) return;
+    this.#clickedAt(spot);
     if (this.prompt?.type === "chooseCell") {
       if (this.isSpot(this.promptSpots, spot.mat, spot.cell))
         this.act({ type: "pickCell", cell: spot.cell });
@@ -1192,7 +1241,6 @@ export class Table {
     }
     if (this.prompt) return this.refuse("Choose a lit card");
     if (this.mode.t === "play") {
-      this.hover = spot;
       const a = this.pendingPlay;
       if (a) this.act(a);
       else
@@ -1225,6 +1273,8 @@ export class Table {
   /** Click on a card on a mat. Returns true when the click was used. */
   clickCard(card: CardId, spot: Spot) {
     if (this.#quiet) return;
+    this.#clickedAt(spot);
+    this.hoverCard = card;
     const p = this.prompt;
     if (p) {
       if (p.type === "chooseCard" && this.promptCards.has(card))

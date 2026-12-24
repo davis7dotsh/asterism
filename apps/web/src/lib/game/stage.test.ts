@@ -7,7 +7,8 @@ import {
   type GameEvent,
   type PlayerView,
   type RulesConfig,
-  PRESET_DECKS,
+  CARD_LIST,
+  DECK_SIZE,
   actingSeat,
   applyAction,
   createGame,
@@ -48,12 +49,28 @@ const playedOut = (before: PlayerView, after: PlayerView, events: ReadonlyArray<
     .flatMap((b) => b.moments.toSorted((x, y) => x.at - y.at))
     .reduce(showMoment, openStage(before));
 
+const POOL = CARD_LIST.filter((c) => c.type !== "greatWork").map((c) => c.id);
+/** Only these return cards to a hand: too few to meet by chance, so every deck has them. */
+const RETURNS = CARD_LIST.filter((c) => JSON.stringify(c).includes('"bounce"')).map((c) => c.id);
+const WORKS = CARD_LIST.filter((c) => c.type === "greatWork").map((c) => c.id);
+/** Decks from the whole pool, not the presets: every card keeps being met however those are tuned. */
+const deckOf = (n: number) => {
+  const rank = (id: string) =>
+    id.split("").reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), n);
+  return {
+    greatWork: WORKS[n % WORKS.length]!,
+    cards: [...new Set([...RETURNS, ...POOL.toSorted((a, b) => rank(a) - rank(b))])].slice(
+      0,
+      DECK_SIZE,
+    ),
+  };
+};
+
 const play = (name: string, games: number, bot: Bot, met: ReadonlyArray<string>) =>
   test(`staged events end on the engine's view: ${name}`, () => {
     const kinds = new Set<string>();
     for (let g = 0; g < games; g++) {
-      const n = PRESET_DECKS.length;
-      const decks = [PRESET_DECKS[g % n]!, PRESET_DECKS[(g * 3 + 1) % n]!] as const;
+      const decks = [deckOf(g * 2 + 1), deckOf(g * 2 + 2)] as const;
       const rules = makeRules({ ...VARIANTS[g % VARIANTS.length], turnLimit: 14 });
       let s = Result.getOrThrow(createGame(rules, decks, `stage-${name}-${g}`));
       for (let i = 0; i < 1500 && s.winner === null; i++) {
@@ -81,5 +98,24 @@ const play = (name: string, games: number, bot: Bot, met: ReadonlyArray<string>)
     for (const k of met) expect(kinds, k).toContain(k);
   }, 60_000);
 
-play("random", 60, randomBot, ["played", "flipped", "invoked", "moved", "destroyed", "discarded"]);
-play("heuristic", 8, heuristicBot, ["returned", "swapped", "rotated", "searched", "marked"]);
+play("random", 60, randomBot, [
+  "played",
+  "flipped",
+  "invoked",
+  "moved",
+  "swapped",
+  "rotated",
+  "destroyed",
+  "returned",
+  "discarded",
+  "searched",
+  "recovered",
+  "marked",
+  "warded",
+  "wardBroken",
+  "offered",
+  "mulliganed",
+  "resonated",
+  "echoed",
+]);
+play("heuristic", 6, heuristicBot, ["invoked", "resonated"]);

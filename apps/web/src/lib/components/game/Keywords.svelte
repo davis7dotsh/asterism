@@ -11,6 +11,7 @@
     faceDown = false,
     slot,
     max = 3,
+    height,
   }: {
     def: string | null;
     rules: RulesConfig;
@@ -18,6 +19,8 @@
     /** Its state on the mat, said first. */
     slot?: Inspect["slot"];
     max?: number;
+    /** What does not fit in this is left out whole: How to play has it all. */
+    height: number;
   } = $props();
 
   /** Entries that match nearly every card and explain none of them. */
@@ -34,11 +37,19 @@
     ];
     const card = def ? getCard(def) : null;
     const words = card && card.type !== "greatWork" ? glossaryOf(card, rules).filter((w) => !GENERIC.has(w.term)) : [];
-    return [...own, ...words].slice(0, max);
+    const said = new Set(own.map((w) => w.term));
+    return [...own, ...words.filter((w) => !said.has(w.term))].slice(0, max);
   });
+
+  const fit = (node: HTMLElement) => {
+    void slips;
+    const rows = [...node.children].filter((r) => r instanceof HTMLElement);
+    for (const r of rows) r.hidden = false;
+    for (let i = rows.length - 1; i > 0 && node.scrollHeight > node.clientHeight + 1; i--) rows[i]!.hidden = true;
+  };
 </script>
 
-<dl>
+<dl style:height="{height}px" {@attach fit}>
   {#each slips as w (w.term)}
     <div><dt>{w.term}</dt><dd>{w.text}</dd></div>
   {/each}
@@ -50,6 +61,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    overflow: hidden;
+  }
+  div {
+    flex: none;
   }
   div {
     padding: 7px 11px 8px;
@@ -67,10 +82,5 @@
   dd {
     margin: 0;
     color: var(--ink);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    overflow: hidden;
   }
 </style>
